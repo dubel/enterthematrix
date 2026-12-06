@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Audio } from './audio';
 import { glyphAtlas } from './glyphs';
 import { Player } from './player';
@@ -8,14 +9,19 @@ import { Post } from './post';
 import { VoidWorld } from './voidWorld';
 import { WhiteRoom } from './whiteRoom';
 import { Intro } from './intro';
-import { storedPassword, storePassword } from './vault';
+import { Sentinels } from './sentinels';
+import { Dojo } from './dojo';
+import { decrypt, storedPassword, storePassword } from './vault';
 
 /** Seconds of straight sprinting that tear the white room open. */
 const SPRINT_TO_BREAK = 5;
 /** Where the swell in transition.mp3 peaks: the crossing happens on that hit. */
 const CROSSING = 10.5;
 const SETTLE = 4.5;
+/** Slabs to clear in the void before the sentinels come; strikes they need to take the player down. */
+const SENTINELS_AFTER = 3, HITS_TO_FALL = 4;
 const FOV = 72;
+const FIGHT_KEYS = 'LPM / PPM cios · przytrzymaj: sierpowy · SPACJA garda';
 
 const q = new URLSearchParams(location.search);
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -39,13 +45,19 @@ const intro = new Intro(monitor, screenFace(monitor.scene), audio);
 const post = new Post(renderer, intro.scene, intro.camera, glyphs);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); intro.resize(); post.resize(); });
 
-type Phase = 'intro' | 'room' | 'crossing' | 'void';
+type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'leave' | 'end';
 let phase: Phase = 'intro';
 let phaseT = 0;
 let crossDir = 0;
 let room!: WhiteRoom;           // set once loaded; the intro only lets the viewer in after that
 let voidGltf!: GLTF;
 let world: VoidWorld | null = null;
+let sentinels: Sentinels | null = null;
+let dojo: Dojo | null = null;
+let entering = false;          // enterDojo() waits for Morpheus to open
+let fightHint = 0;
+let dojoParts: [GLTF, GLTF] | null = null;   // the dojo room and the fists (plain files)
+const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 player.yaw = 0; // facing the TV
 player.onStep = (running) => audio.step(running, phase === 'room');
@@ -64,7 +76,33 @@ void Promise.all([
   intro.ready = true;
   if (q.get('world') === 'void') { enterRoom(); crossDir = 0; enterVoid(); }
   else if (q.get('world') === 'room') enterRoom();
+  // what comes after the void loads behind it
+  return Promise.all([
+    loader.loadAsync(`${base}assets/models/sentinel.glb`),
+    loader.loadAsync(`${base}assets/models/dojo.glb`),
+    loader.loadAsync(`${base}assets/models/fists.glb`),
+  ]).then(([sent, room, fists]) => {
+    sentinels = new Sentinels(sent, env);
+    sentinels.onWindup = () => audio.screech();
+    sentinels.onHit = (from) => {
+      post.lens.uniforms.uHit.value = 1;
+      audio.hit();
+      const push = new THREE.Vector3().subVectors(player.pos, from).setY(0).normalize();
+      player.vel.addScaledVector(push, 3); player.vel.y = Math.max(player.vel.y, 2.5);
+      player.pitch += 0.12;
+      if (sentinels!.hits >= HITS_TO_FALL && phase === 'void') { phase = 'fall'; phaseT = 0; player.locked = true; }
+    };
+    dojoParts = [room, fists];
+    if (world) world.scene.add(sentinels.group);
+    if (q.get('world') === 'dojo') void enterDojo();
+  });
 }).catch((e) => { hint.textContent = `błąd ładowania: ${e instanceof Error ? e.message : e}`; throw e; });
+
+const morpheusSealed = fetch(`${base}assets/models/morpheus.enc`).then((r) => r.arrayBuffer());
+/** Morpheus and his clips (Mixamo) ship as ciphertext like the borrowed recordings: opened once the password is in. */
+let openMorpheus!: (pw: string) => void;
+const morpheus: Promise<GLTF> = Promise.all([morpheusSealed, new Promise<string>((r) => { openMorpheus = r; })])
+  .then(([b, pw]) => decrypt(b, pw)).then((b) => loader.parseAsync(b, base));
 
 function startCrossing(): void {
   phase = 'crossing'; phaseT = 0;
@@ -74,8 +112,13 @@ function startCrossing(): void {
 }
 
 function enterVoid(): void {
-  world = new VoidWorld(voidGltf, glyphs, crossDir);
-  post.scene = world.scene;
+  if (world) world.restart(crossDir);
+  else world = new VoidWorld(voidGltf, glyphs, crossDir);
+  sentinels?.stop();
+  if (sentinels) world.scene.add(sentinels.group);
+  post.scene = world.scene; post.camera = camera;
+  player.canJump = true; player.locked = false;
+  camera.rotation.z = 0;
   player.floorsOnly = true;
   player.blockers = [];
   player.floors = world.floors;
@@ -84,6 +127,35 @@ function enterVoid(): void {
   player.yaw = crossDir; player.pitch = -0.05;
   phase = 'void'; phaseT = 0;
   audio.startMusic(2.5);
+  audio.musicTo(0.85, 2.5);
+}
+
+async function enterDojo(): Promise<void> {
+  if (!dojoParts) return;
+  const m = await morpheus;
+  if (!dojo) {
+    dojo = new Dojo(dojoParts[0], m, dojoParts[1], env, audio, camera);
+    dojo.onPlayerHit = () => { post.lens.uniforms.uHit.value = 1; player.pitch += 0.06; };
+    dojo.onEnd = (won) => {
+      if (won) { phase = 'end'; phaseT = 0; hint.textContent = 'Morfeusz leży. Ciąg dalszy nastąpi.'; }
+      else { phase = 'leave'; phaseT = 0; }
+    };
+  }
+  sentinels?.stop();
+  audio.musicTo(0, 1);
+  const u = post.lens.uniforms;
+  u.uTrans.value = 0; u.uAfter.value = 0; u.uCode.value = 0; u.uFlash.value = 0;
+  camera.fov = FOV; camera.updateProjectionMatrix();
+  post.scene = dojo.scene; post.camera = camera;
+  player.floorsOnly = false; player.floors = []; player.blockers = dojo.blockers;
+  player.pos.copy(dojo.spawn); player.vel.set(0, 0, 0);
+  player.yaw = 0; player.pitch = 0; player.locked = false; player.canJump = false;
+  dojo.enter();
+  fightHint = 0;
+  phase = 'dojo'; phaseT = 0;
+  hint.textContent = '';
+  fade.style.transition = 'none'; fade.style.opacity = '1';
+  requestAnimationFrame(() => { fade.style.transition = 'opacity 1.8s ease-out'; fade.style.opacity = '0'; });
 }
 
 function enterRoom(): void {
@@ -107,14 +179,14 @@ function gesture(e?: KeyboardEvent): void {
 }
 
 // the sealed recordings open with the password; a browser that was let in once is not asked again
-intro.unlock = async (pw) => { const ok = await audio.unlock(pw); if (ok) storePassword(pw); return ok; };
+intro.unlock = async (pw) => { const ok = await audio.unlock(pw); if (ok) { storePassword(pw); openMorpheus(pw); } return ok; };
 const known = storedPassword();
-if (known) void audio.unlock(known).then((ok) => { if (ok) intro.granted(); else storePassword(null); });
+if (known) void audio.unlock(known).then((ok) => { if (ok) { intro.granted(); openMorpheus(known); } else storePassword(null); });
 addEventListener('keydown', (e) => { if (!e.repeat) gesture(e); });
 renderer.domElement.addEventListener('click', () => gesture());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === renderer.domElement;
-  hint.textContent = locked || phase === 'intro' ? '' : 'kliknij, aby wrócić · WASD · mysz · SHIFT bieg · SPACJA skok';
+  hint.textContent = locked || phase === 'intro' ? '' : phase === 'dojo' ? `kliknij, aby wrócić · WASD · ${FIGHT_KEYS}` : 'kliknij, aby wrócić · WASD · mysz · SHIFT bieg · SPACJA skok';
 });
 if (q.has('shot')) intro.start();
 
@@ -152,8 +224,8 @@ function frame(): void {
     camera.fov = FOV + 50 * k ** 3;
     camera.updateProjectionMatrix();
     if (phaseT >= CROSSING) { u.uTrans.value = 0; u.uAfter.value = 1; enterVoid(); }
-  } else {
-    player.locked = false;
+  } else if (phase === 'void' || phase === 'fall') {
+    if (phase === 'void') player.locked = false;
     player.update(dt);
     const respawn = world!.update(time, dt, camera.position, player.pos, player.grounded, beat);
     if (respawn) { player.pos.copy(respawn); player.vel.set(0, 0, 0); u.uAfter.value = 0.9; }
@@ -166,7 +238,35 @@ function frame(): void {
     camera.updateProjectionMatrix();
     post.bloom.strength = 0.9 + beat[0] * 0.8;
     post.bloom.threshold = 0.2;
+    if (sentinels && !sentinels.active && world!.landed >= SENTINELS_AFTER - 1) sentinels.start(camera.position); // landed counts from 0
+    sentinels?.update(dt, camera.position);
+    if (phase === 'fall') {
+      // the last strike: the world bleaches out, and he is somewhere else
+      fade.style.transition = 'none';
+      fade.style.opacity = String(Math.min(1, phaseT / 1.4));
+      if (phaseT > 0.2) audio.musicTo(0, 1.2);
+      if (phaseT >= 1.6 && !entering) { entering = true; void enterDojo().finally(() => { entering = false; }); }
+    }
+  } else if (phase === 'dojo' || phase === 'leave' || phase === 'end') {
+    const d = dojo!;
+    player.update(dt);
+    d.update(dt);
+    if (d.state === 'fight' && fightHint === 0) { fightHint = 1; hint.textContent = FIGHT_KEYS; window.setTimeout(() => { if (hint.textContent === FIGHT_KEYS) hint.textContent = ''; }, 7000); }
+    if (d.state === 'lost') {
+      // knocked down: the view sinks to the mat and tips over
+      player.locked = true;
+      const k = Math.min(1, d.stateT / 0.9);
+      camera.position.y -= 1.35 * k * k;
+      camera.rotation.z = 0.5 * k;
+    }
+    if (phase === 'leave') {
+      fade.style.transition = 'none';
+      fade.style.opacity = String(Math.min(1, phaseT / 1.2));
+      if (phaseT >= 1.4) { enterVoid(); fade.style.transition = 'opacity 1.6s ease-out'; fade.style.opacity = '0'; }
+    }
+    post.bloom.strength = 0.25; post.bloom.threshold = 0.85;
   }
+  u.uHit.value = Math.max(0, u.uHit.value - dt / 0.6);
   if (phase === 'room' || phase === 'crossing') { const g = THREE.MathUtils.smoothstep(u.uTrans.value, 0.42, 0.75); post.bloom.strength = 1.6 * g; post.bloom.threshold = 0.95 - 0.75 * g; } // the white world must not bloom
   post.bloom.enabled = post.bloom.strength > 0.01;
   if (freezeT !== null) { u.uTrans.value = freezeT; }
@@ -194,6 +294,7 @@ function screenFace(root: THREE.Object3D): { center: THREE.Vector3; width: numbe
 (window as unknown as { __game: unknown }).__game = {
   player, audio, post, intro, get phase() { return phase; },
   get physics() { return intro.ready; },
-  startCrossing, enterVoid,
+  startCrossing, enterVoid, enterDojo,
+  get sentinels() { return sentinels; }, get dojo() { return dojo; }, get world() { return world; },
   debugSnapshot: () => ({ phase, pos: player.pos.toArray().map((v) => +v.toFixed(2)), sprint: +player.sprintTime.toFixed(2), grounded: player.grounded }),
 };

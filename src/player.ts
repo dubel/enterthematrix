@@ -21,6 +21,8 @@ export class Player {
   /** Seconds of uninterrupted sprinting in a single heading. */
   sprintTime = 0;
   locked = false; // input frozen (during the transition)
+  /** Space jumps (in the dojo it holds the guard instead). */
+  canJump = true;
   onStep: (running: boolean) => void = () => {};
   onLand: (speed: number) => void = () => {};
 
@@ -66,7 +68,7 @@ export class Player {
     this.vel.x += (wish.x - this.vel.x) * a;
     this.vel.z += (wish.z - this.vel.z) * a;
 
-    if (this.jumpQueued && this.grounded && !this.locked) { this.vel.y = JUMP; this.grounded = false; }
+    if (this.jumpQueued && this.grounded && !this.locked && this.canJump) { this.vel.y = JUMP; this.grounded = false; }
     this.jumpQueued = false;
     this.vel.y -= GRAVITY * dt;
 

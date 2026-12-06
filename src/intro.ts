@@ -82,8 +82,8 @@ export class Intro {
     this.screenCenter.copy(center);
     this.screenH = height;
     // start a few screen-heights away, a little off axis; drift in while the text types
-    this.camStart.copy(center).addScaledVector(normal, height * 2.9).add(new THREE.Vector3(height * 0.3, height * 0.15, 0));
-    this.camEnd.copy(center).addScaledVector(normal, height * 1.55);
+    this.camStart.copy(center).addScaledVector(normal, height * 2.4).add(new THREE.Vector3(height * 0.3, height * 0.15, 0));
+    this.camEnd.copy(center).addScaledVector(normal, height * 1.3);
     this.camera.position.copy(this.camStart);
     this.camera.lookAt(center);
     this.draw('', true);

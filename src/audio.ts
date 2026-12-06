@@ -1,11 +1,11 @@
 // All sound: footsteps (hard floor + echo tails), TV channel static (synthesised),
-// the transition swell and the void music with an analyser that drives the visuals.
+// the transition swell and the void music with an analyser that drives the visuals, the fight in the dojo.
 
 import { decrypt } from './vault';
 
 const A = `${import.meta.env.BASE_URL}assets/audio/`;
 /** Recordings that are not ours to publish: shipped encrypted (tools/encrypt.mjs). */
-const SEALED = ['transition', 'clubbed', 'knock'];
+const SEALED = ['transition', 'clubbed', 'knock', 'air', 'again'];
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
   const r = await fetch(url);
@@ -42,6 +42,7 @@ export class Audio {
   async load(): Promise<void> {
     const names: string[] = [];
     for (let i = 0; i < 6; i++) names.push(`step-hard-${i}`, `step-hard-${i}-echo`, `step-hard-run-${i}`);
+    names.push('hit-1', 'hit-2', 'hit-3', 'hit-4', 'punch1', 'punch2', 'punch3');
     await Promise.all(names.map(async (n) => this.bufs.set(n, await this.ctx.decodeAudioData(await fetchBytes(`${A}${n}.mp3`)))));
   }
 
@@ -141,6 +142,67 @@ export class Audio {
     src.connect(this.musicGain);
     src.start(t);
     this.music = src;
+  }
+
+  /** Fade the void music to `level` (0..0.85) over `sec`. */
+  musicTo(level: number, sec: number): void {
+    const t = this.ctx.currentTime, g = this.musicGain.gain;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(level, t + sec);
+  }
+
+  /** A line of Morpheus ('air', 'again'). Returns its length (s). */
+  say(line: 'air' | 'again'): number { this.play(line, 1.1); return this.bufs.get(line)!.duration; }
+
+  /** A tentacle lands: a wet impact over a low body thump. */
+  hit(): void {
+    this.play(`hit-${1 + Math.floor(Math.random() * 4)}`, 0.9, 0.9 + Math.random() * 0.2);
+    this.thump(55, 0.7, 0.25);
+  }
+
+  /** A fist on flesh (`strong`: the hook, or Morpheus landing one). */
+  punch(strong = false): void {
+    this.play(`punch${1 + Math.floor(Math.random() * 3)}`, strong ? 1 : 0.75, 0.92 + Math.random() * 0.16);
+    if (strong) this.thump(70, 0.5, 0.15);
+  }
+
+  /** Air cut by a fist or a limb: band-passed noise swept down. */
+  whoosh(gain = 0.25, dur = 0.22): void {
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(2400, t); bp.frequency.exponentialRampToValueAtTime(500, t + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + dur * 0.3); g.gain.linearRampToValueAtTime(0, t + dur);
+    src.connect(bp).connect(g).connect(this.sfx);
+    src.start(t, Math.random() * 0.5, dur + 0.05);
+  }
+
+  /** A sentinel winding up: a metallic shriek rising, with a ragged tremolo. */
+  screech(dur = 0.8): void {
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(), o2 = this.ctx.createOscillator();
+    o.type = 'sawtooth'; o2.type = 'square';
+    o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(1500, t + dur);
+    o2.frequency.setValueAtTime(331, t); o2.frequency.exponentialRampToValueAtTime(1580, t + dur);
+    const trem = this.ctx.createOscillator(), tg = this.ctx.createGain();
+    trem.frequency.value = 23; tg.gain.value = 0.5;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 2.5;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.09, t + dur * 0.8); g.gain.linearRampToValueAtTime(0, t + dur + 0.15);
+    trem.connect(tg).connect(g.gain);
+    o.connect(bp); o2.connect(bp); bp.connect(g).connect(this.sfx);
+    for (const x of [o, o2, trem]) { x.start(t); x.stop(t + dur + 0.2); }
+    this.whoosh(0.18, dur + 0.2);
+  }
+
+  private thump(freq: number, gain: number, dur: number): void {
+    const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.frequency.setValueAtTime(freq * 2, t); o.frequency.exponentialRampToValueAtTime(freq, t + dur * 0.5);
+    g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(this.sfx); o.start(t); o.stop(t + dur + 0.02);
   }
 
   /** Low / mid / high energy of the music, each 0..1. */

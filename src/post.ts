@@ -12,18 +12,21 @@ import { GLYPH_GRID } from './glyphs';
  *  - grade it to green phosphor and invert the white into black code space,
  *  - lay falling code over it and dissolve it cell by cell into glyphs,
  *  - throw a radial tunnel of code at the viewer with zoom blur,
- *  - flash white-green at the crossing.
+ *  - flash white-green at the crossing,
+ *  - close a blood-red frame in from the edges when the player is hit (`hit` 1..0).
  * `trans` runs 0..1 to the crossing, `after` 1..0 as the new world settles.
  */
 const frag = /* glsl */ `
 uniform sampler2D tDiffuse, uGlyphs;
 uniform vec2 uRes;
-uniform float uTime, uTrans, uAfter, uFlash, uBeat, uCode;
+uniform float uTime, uTrans, uAfter, uFlash, uBeat, uCode, uHit;
 varying vec2 vUv;
 
 float h1(float x){ return fract(sin(x*127.1)*43758.5453); }
 float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
 float lum(vec3 c){ return dot(c, vec3(0.299,0.587,0.114)); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f);
+  return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + 1.0), f.x), f.y); }
 
 // one glyph from the atlas: cell-local uv in 0..1, id picks the glyph
 float glyph(vec2 cuv, float id){
@@ -150,6 +153,15 @@ void main(){
   graded *= 1.0 - (0.25*drive + 0.15*uCode) * smoothstep(0.15, 0.6, dot(vc, vc)*2.2);
   graded = mix(graded, vec3(0.8, 1.6, 0.9), uFlash);
 
+  // --- a hit taken: a ragged blood-red frame closing in from the edges, the picture drained toward red
+  float ed = min(min(vUv.x, 1.0 - vUv.x) * uRes.x / uRes.y, min(vUv.y, 1.0 - vUv.y));
+  vec2 nuv = vUv * vec2(uRes.x / uRes.y, 1.0);
+  float rag = (vn(nuv * 7.0) - 0.5) * 0.09 + (vn(nuv * 26.0) - 0.5) * 0.035;
+  float fr = smoothstep(0.03 + 0.13 * uHit + rag, -0.02, ed) * clamp(uHit * 1.5, 0.0, 1.0);
+  graded = mix(graded, vec3(lum(graded)) * vec3(1.25, 0.45, 0.45), uHit * 0.3);
+  vec3 blood = vec3(0.42, 0.0, 0.015) * (0.6 + 0.6 * vn(nuv * 60.0)) + vec3(0.25, 0.0, 0.0) * smoothstep(0.6, 0.9, vn(nuv * 14.0));
+  graded = mix(graded, blood, fr);
+
   gl_FragColor = vec4(graded, 1.0);
 }`;
 
@@ -165,7 +177,7 @@ export class Post {
     this.lens = new ShaderPass(new THREE.ShaderMaterial({
       uniforms: {
         tDiffuse: { value: null }, uGlyphs: { value: glyphs }, uRes: { value: new THREE.Vector2() },
-        uTime: { value: 0 }, uTrans: { value: 0 }, uAfter: { value: 0 }, uFlash: { value: 0 }, uBeat: { value: 0 }, uCode: { value: 0 },
+        uTime: { value: 0 }, uTrans: { value: 0 }, uAfter: { value: 0 }, uFlash: { value: 0 }, uBeat: { value: 0 }, uCode: { value: 0 }, uHit: { value: 0 },
       },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
       fragmentShader: frag,
@@ -184,7 +196,7 @@ export class Post {
   /** The lens costs a full-screen pass; skip it while it would change nothing. */
   get lensIdle(): boolean {
     const u = this.lens.uniforms;
-    return u.uTrans.value === 0 && u.uAfter.value === 0 && u.uFlash.value === 0 && u.uCode.value === 0;
+    return u.uTrans.value === 0 && u.uAfter.value === 0 && u.uFlash.value === 0 && u.uCode.value === 0 && u.uHit.value === 0;
   }
 
   resize(): void {

@@ -1,6 +1,9 @@
 import { NodeIO } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { MeshoptDecoder } from 'meshoptimizer';
 import { getBounds } from '@gltf-transform/core';
-const io = new NodeIO();
+await MeshoptDecoder.ready;
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 const doc = await io.read(process.argv[2]);
 const r = doc.getRoot();
 const f = v => v.map(x=>x.toFixed(2)).join(',');

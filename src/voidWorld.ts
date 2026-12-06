@@ -115,6 +115,21 @@ export class VoidWorld {
     for (let i = 0; i < AHEAD; i++) this.addSlab();
   }
 
+  /** Index of the slab last stood on (-1: the arrival disc). */
+  get landed(): number { return this.lastLanded; }
+
+  /** Back to the arrival disc with a fresh cascade, the same one the first arrival had (the way back from the dojo). */
+  restart(startHeading: number): void {
+    for (const sl of this.slabs) { sl.mesh.removeFromParent(); this.floors.splice(this.floors.indexOf(sl.floor), 1); }
+    this.slabs = [];
+    this.lastLanded = -1;
+    this.rng = mulberry(7);
+    this.cursor.index = 0;
+    this.cursor.heading = startHeading;
+    this.cursor.pos.set(-Math.sin(startHeading) * 4.6, 0, -Math.cos(startHeading) * 4.6);
+    for (let i = 0; i < AHEAD; i++) this.addSlab();
+  }
+
   private addSlab(): void {
     const c = this.cursor, r = this.rng;
     const w = 2.2 + r() * 1.6, d = 2.2 + r() * 1.8;
