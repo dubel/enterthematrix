@@ -1,5 +1,5 @@
 // End-to-end check of the cold open: wake the tube, a wrong password, the right one (from .secrets/HASLO.txt),
-// the script, any key, the white room. Screenshots land in .shots/flow-*.png. Expects `npm run dev` on :5173.
+// the script, any key, the white room. Screenshots land in .shots/flow-*.png. Expects `npm run dev` on :5173, or BASE=<url>.
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 
@@ -12,7 +12,7 @@ p.on('pageerror', (e) => console.log('[pageerror]', e.message));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const shot = (n) => p.screenshot({ path: `.shots/flow-${n}.png` });
 const phase = () => p.evaluate(() => window.__game?.phase);
-await p.goto('http://localhost:5173/');
+await p.goto(process.env.BASE ?? 'http://localhost:5173/');
 await p.waitForFunction(() => window.__game, { timeout: 60000 });
 await p.keyboard.press('KeyX'); await wait(1500);
 await p.keyboard.type('zle-haslo', { delay: 60 }); await p.keyboard.press('Enter'); await wait(800);
