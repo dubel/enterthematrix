@@ -1,0 +1,111 @@
+// A take of the whole run from the white room to the end of the bout with Morpheus, played by an autopilot:
+// a look at the TV, the sprint that tears the room open, the crossing, hops down the slabs until the sentinels
+// take the player down, then the bow, the line and the fight (guard while his strike is coming, punches between).
+//
+//   node tools/film.mjs                 headless dry run (prints the phases)
+//   RECORD=out.mp4 node tools/film.mjs  a Chrome window in kiosk mode on the desktop, recorded with sound
+//                                       (gpu-screen-recorder: monitor MONITOR, default eDP-1; desktop audio)
+// The password comes from .secrets/HASLO.txt.
+import puppeteer from 'puppeteer-core';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+
+const base = process.env.BASE ?? 'http://localhost:5173/';
+const rec = process.env.RECORD;
+const pw = fs.readFileSync('.secrets/HASLO.txt', 'utf8').trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// a fresh profile with Chrome's translate offer off (the page is Polish; the bubble would sit in the shot)
+const profile = fs.mkdtempSync('/tmp/film-chrome-');
+fs.mkdirSync(`${profile}/Default`);
+fs.writeFileSync(`${profile}/Default/Preferences`, JSON.stringify({ translate: { enabled: false }, translate_blocked_languages: ['pl'] }));
+const browser = await puppeteer.launch({
+  userDataDir: profile,
+  executablePath: '/usr/bin/google-chrome-stable',
+  headless: !rec,
+  defaultViewport: rec ? null : { width: 1280, height: 720 },
+  ignoreDefaultArgs: rec ? ['--enable-automation'] : [],
+  args: ['--autoplay-policy=no-user-gesture-required', ...(rec ? ['--kiosk', '--ozone-platform=wayland', '--disable-infobars', '--disable-features=Translate,TranslateUI', '--lang=pl'] :
+    ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan', '--enable-unsafe-swiftshader'])],
+});
+const page = (await browser.pages())[0] ?? await browser.newPage();
+page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
+await page.evaluateOnNewDocument((p) => localStorage.setItem('enterthematrix.haslo', p), pw);
+await page.goto(`${base}?world=room`, { waitUntil: 'load' });
+await page.waitForFunction(() => window.__game?.phase === 'room' && window.__game.sentinels, { timeout: 120000 });
+await page.addStyleTag({ content: '#hint{display:none!important} *{cursor:none!important}' });
+
+let recorder;
+if (rec) {
+  recorder = spawn('gpu-screen-recorder', ['-w', process.env.MONITOR ?? 'eDP-1', '-s', '1920x1280', '-k', 'h264', '-f', '60', '-fm', 'cfr',
+    '-a', 'default_output', '-ac', 'aac', '-o', rec], { stdio: ['ignore', 'ignore', 'inherit'] });
+  await sleep(1500);
+}
+
+// the autopilot runs in the page, every frame
+await page.evaluate(() => {
+  const g = window.__game, P = g.player;
+  const t0 = performance.now();
+  let lastPunch = 0, roomTurn = 0;
+  const lerpYaw = (to, k) => { let d = to - P.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); P.yaw += d * k; };
+  function step() {
+    const now = performance.now(), t = (now - t0) / 1000;
+    g.audio.resume();
+    if (g.phase === 'room') {
+      // look at the TV a while, turn away from it, then run
+      if (t > 3.5) { roomTurn = Math.min(1, roomTurn + 1 / 90); lerpYaw(Math.PI * 0.92, 0.04); P.pitch *= 0.95; }
+      else { P.yaw = Math.sin(t * 0.6) * 0.15; P.pitch = -0.04; }
+      if (t > 5.2) { P.press('ShiftLeft', true); P.press('KeyW', true); }
+    } else if (g.phase === 'crossing') {
+      P.press('ShiftLeft', false); P.press('KeyW', false);
+    } else if (g.phase === 'void' || g.phase === 'fall') {
+      const w = g.world, slabs = w.slabs, cur = w.landed;
+      const next = slabs.find((s) => s.index === cur + 1);
+      const here = cur < 0 ? null : slabs.find((s) => s.index === cur);
+      if (next && g.phase === 'void' && g.debugSnapshot().phase === 'void') {
+        const f = next.floor, cx = (f.min.x + f.max.x) / 2, cz = (f.min.y + f.max.y) / 2;
+        const dx = cx - P.pos.x, dz = cz - P.pos.z, dist = Math.hypot(dx, dz);
+        lerpYaw(Math.atan2(-dx, -dz), 0.08);
+        P.pitch += (-0.25 - P.pitch) * 0.05;
+        const settled = now - (step.arrived ?? 0) > 2600;
+        P.press('KeyW', settled); P.press('ShiftLeft', settled);
+        // leave the slab at its edge, on a ballistic arc that ends on the next one's centre
+        const h = here ? here.floor : { min: { x: -4.6, y: -4.6 }, max: { x: 4.6, y: 4.6 } };
+        const ax = P.pos.x + dx / dist * 0.7, az = P.pos.z + dz / dist * 0.7;
+        const leaving = ax < h.min.x || ax > h.max.x || az < h.min.y || az > h.max.y;
+        if (settled && P.grounded && leaving) {
+          const T = Math.max(0.55, dist / 6.4), dy = f.y - P.pos.y;
+          P.vel.set(dx / T, (dy + 11 * T * T) / T, dz / T);
+          P.grounded = false;
+        }
+      } else { P.press('KeyW', false); P.press('ShiftLeft', false); }
+    } else if (g.dojo && (g.phase === 'dojo' || g.phase === 'leave' || g.phase === 'end')) {
+      P.press('KeyW', false); P.press('ShiftLeft', false);
+      const d = g.dojo, m = d.morpheus.position;
+      if (d.state !== 'lost') { lerpYaw(Math.atan2(-(m.x - P.pos.x), -(m.z - P.pos.z)), 0.1); P.pitch += (-0.05 - P.pitch) * 0.08; }
+      if (d.state === 'fight') {
+        const coming = d.act.attack && !d.act.landed;
+        d.blocking = !!coming && Math.random() < 0.97;
+        if (!coming && now - lastPunch > 420 + Math.random() * 300) { lastPunch = now; d.throw(Math.random() < 0.6 ? (Math.random() < 0.5 ? 'JabL' : 'JabR') : (Math.random() < 0.5 ? 'HookL' : 'HookR')); }
+      } else d.blocking = false;
+    }
+    requestAnimationFrame(step);
+  }
+  // a new arrival in the void waits a moment before running
+  let lastPhase = '';
+  setInterval(() => { if (g.phase !== lastPhase) { lastPhase = g.phase; if (g.phase === 'void') step.arrived = performance.now(); } }, 50);
+  requestAnimationFrame(step);
+});
+
+const t0 = Date.now();
+let last = '';
+for (;;) {
+  const s = await page.evaluate(() => { const g = window.__game; return { phase: g.phase, landed: g.world?.landed, hits: g.sentinels?.hits, st: g.dojo?.state, you: g.dojo?.playerHp, mor: g.dojo?.morpheusHp }; });
+  const line = JSON.stringify(s);
+  if (line !== last) { console.log(((Date.now() - t0) / 1000).toFixed(1), line); last = line; }
+  if (s.st === 'won' || s.st === 'lost') { await sleep(4500); break; }
+  if (Date.now() - t0 > 240000) { console.log('timeout'); break; }
+  await sleep(250);
+}
+if (recorder) { recorder.kill('SIGINT'); await new Promise((r) => recorder.on('exit', r)); console.log('recorded', rec); }
+await browser.close();
+fs.rmSync(profile, { recursive: true, force: true });
