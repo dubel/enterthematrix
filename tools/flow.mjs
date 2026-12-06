@@ -18,7 +18,9 @@ await p.keyboard.press('KeyX'); await wait(1500);
 await p.keyboard.type('zle-haslo', { delay: 60 }); await p.keyboard.press('Enter'); await wait(800);
 await shot('denied');
 await wait(3500);
-await p.keyboard.type(pw, { delay: 50 }); await shot('typing'); await p.keyboard.press('Enter');
+// puppeteer's keyboard has no keys for Polish letters (ł, ó): send the keydowns the page listens to directly
+for (const ch of pw) { await p.evaluate((k) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k })), ch); await wait(50); }
+await shot('typing'); await p.keyboard.press('Enter');
 await p.waitForFunction(() => window.__game.intro.waiting, { timeout: 90000, polling: 500 });
 await shot('prompt');
 console.log('stored password:', await p.evaluate(() => localStorage.getItem('enterthematrix.haslo') ? 'yes' : 'no'));

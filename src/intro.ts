@@ -82,8 +82,8 @@ export class Intro {
     this.screenCenter.copy(center);
     this.screenH = height;
     // start a few screen-heights away, a little off axis; drift in while the text types
-    this.camStart.copy(center).addScaledVector(normal, height * 4.2).add(new THREE.Vector3(height * 0.5, height * 0.25, 0));
-    this.camEnd.copy(center).addScaledVector(normal, height * 1.9);
+    this.camStart.copy(center).addScaledVector(normal, height * 2.9).add(new THREE.Vector3(height * 0.3, height * 0.15, 0));
+    this.camEnd.copy(center).addScaledVector(normal, height * 1.55);
     this.camera.position.copy(this.camStart);
     this.camera.lookAt(center);
     this.draw('', true);
@@ -203,8 +203,8 @@ export class Intro {
     g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
     g.font = '600 64px "DejaVu Sans Mono", "Courier New", monospace';
     g.textBaseline = 'top';
-    g.fillStyle = '#8dff9f';
-    g.shadowColor = '#3cff6a'; g.shadowBlur = 14;
+    g.fillStyle = '#7ee08c';
+    g.shadowColor = '#3cff6a'; g.shadowBlur = 5;
     const lines = text.split('\n');
     const x0 = 80, y0 = 110, lh = 84;
     lines.forEach((l, i) => g.fillText(l, x0, y0 + i * lh));
@@ -239,7 +239,7 @@ function crtMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
         col.g = tap(uv).g;
         col.b = tap(uv - vec2(px*1.5, 0.0)).b;
         vec3 bleed = (tap(uv + vec2(px*4.0, 0.0)) + tap(uv - vec2(px*4.0, 0.0)) + tap(uv + vec2(0.0, px*4.0)) + tap(uv - vec2(0.0, px*4.0))) * 0.25;
-        col = col + bleed * 0.6;
+        col = col + bleed * 0.25;
         // scanlines and slot mask
         float scan = 0.62 + 0.38 * pow(sin(uv.y * 384.0 * 3.14159), 2.0);
         float m = mod(gl_FragCoord.x, 3.0);
@@ -252,7 +252,7 @@ function crtMaterial(tex: THREE.Texture): THREE.ShaderMaterial {
         // black of a powered tube is a faint green-grey, the edges fall off
         vec3 base = vec3(0.006, 0.016, 0.01);
         float vig = smoothstep(0.75, 0.25, length(c * vec2(1.0, 1.25)));
-        col = (base + col * 1.6 * bar * flick + snow) * uOn * mix(0.55, 1.0, vig);
+        col = (base + col * 1.05 * bar * flick + snow) * uOn * mix(0.55, 1.0, vig);
         gl_FragColor = vec4(col, 1.0);
       }`,
   });

@@ -132,7 +132,7 @@ function frame(): void {
   if (phase === 'intro') {
     intro.update(dt);
     if (intro.exit >= 1) enterRoom();
-    post.bloom.strength = 0.8; post.bloom.threshold = 0.55; // only the phosphor glows
+    post.bloom.strength = 0.35; post.bloom.threshold = 0.7; // only the phosphor glows, softly
     fade.style.opacity = String(Math.max(0, (intro.exit - 0.55) / 0.45));
   } else if (phase === 'room') {
     player.update(dt);
