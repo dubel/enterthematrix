@@ -1,0 +1,7 @@
+node_modules
+dist
+.shots
+# source assets (large, or not ours to publish: only their encrypted copies in public/ are)
+/assets/
+# the password for the encrypted audio
+.secrets/

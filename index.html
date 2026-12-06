@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Enter the Matrix</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    canvas { display: block; }
+    #hint { position: fixed; left: 0; right: 0; bottom: 18px; text-align: center; pointer-events: none;
+      font: 12px/1.4 ui-monospace, monospace; color: rgba(120, 200, 140, .55); letter-spacing: .08em; }
+    #fade { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="fade"></div>
+  <div id="hint">kliknij lub naciśnij klawisz · dźwięk wskazany</div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
