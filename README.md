@@ -4,8 +4,8 @@ A short Three.js piece in four acts:
 
 1. **Cold open**: a worn CRT asks for the password, then in the dark types its messages one key at a time, then a knock at the door. Any key takes you through the glass.
 2. **White room**: an endless white construct with two armchairs and an old TV that flips channels. Walk with WASD and the mouse, run with Shift. Sprint in one direction for 5 seconds and the white tears open.
-3. **The void**: falling code and an endless cascade of slabs to jump down (Space), pulsing with the music. A few slabs in, the sentinels come from all sides and lash out with their tentacles; there is no escaping them, and four hits bleach the world out.
-4. **The dojo**: Morpheus bows and asks if that is air you are breathing. Then a bare-knuckle fight: left / right mouse button for the left / right fist (hold for a hook), Space for the guard. Beat him and the story goes on; lose and you are back on the slabs.
+3. **The void**: falling code and a cascade of slabs to jump down (Space), pulsing with the music, ending on a landing with a glowing door. The sentinels come from all sides and lash out with their tentacles on the way down; a step short of the door they all strike at once, every time, and the world bleaches out.
+4. **The dojo**: Morpheus bows and asks if that is air you are breathing. Then a bare-knuckle fight: left / right mouse button for the left / right fist (hold for a hook), Space for the guard. Lose and he helps you up ("Again.") and the bout starts over; beat him and the story goes on.
 
 ## Run
 
@@ -31,13 +31,14 @@ MATRIX_PASSWORD=... node tools/encrypt.mjs assets/audio/clubbed.mp3 public/asset
 ```
 
 `node tools/flow.mjs` runs the cold open end to end in headless Chrome (reads the password from `.secrets/HASLO.txt`).
-`node tools/fight.mjs void` checks the sentinels (a wind-up, a hit, the fall into the dojo); `node tools/fight.mjs dojo` lets a bot fight Morpheus (`SMART=1`: a bot that guards).
+`node tools/fight.mjs void` checks the sentinels (a wind-up, a hit, the door, the joint strike, the fall into the dojo); `node tools/fight.mjs dojo` lets a bot fight Morpheus (`SMART=1`: a bot that guards; `LOSE=1`: a bout lost on purpose, to see him help the player up).
+`RECORD=out.mp4 node tools/film.mjs` records an autopilot run from the white room to the end of the bout, with sound.
 
 ### Model pipeline (Blender, `tools/blender/`)
 
 - `sentinel.py`: the ~170 pieces of the sentinel joined per part (body, ten arms) and decimated to ~80k vertices; each arm stays its own node so the page can bend it into a tentacle.
 - `to_mixamo.py`: Morpheus as FBX for the Mixamo auto-rigger (`NOTEX=1`: without textures, under the upload limit).
-- `morpheus.py`: the rigged character from Mixamo, the scan's material put back, and the clips (`assets/mixamo/anim_*.fbx`: bow, talk, fight idle, jab, hook, cross, kick, block, two hit reactions, knock-down) as one GLB, then sealed.
+- `morpheus.py`: the rigged character from Mixamo, the scan's material put back, and the clips (`assets/mixamo/anim_*.fbx`: bow, talk, reaching out, fight idle, jab, hook, cross, kick, block, two hit reactions, knock-down) as one GLB, then sealed.
 
 ## Credits
 

@@ -12,15 +12,20 @@ import type { Blocker } from './player';
  * cross, kick, block, two hit reactions, knock-down) keeps his distance, attacks on his own clock, sometimes blocks,
  * and flinches when hit, which also breaks off the attack he was starting. His hits land when a hand or foot bone
  * reaches the player's head while the clip is in its striking window.
+ *
+ * A lost bout is not the end: the player goes down, Morpheus walks up, says "Again.", offers a hand, the view gets
+ * back up and the bout starts over (without the opening line).
  */
 const HOOK_HOLD = 0.16;
+/** How far the view sinks when the player is knocked down (m). */
+export const KNOCK_DROP = 1.35;
 const FIGHT_DIST = 1.12;       // where Morpheus likes to stand (m, centre to centre)
 const REACH = 1.45;            // how far the player's fists carry
 const PLAYER_HP = 100, MORPHEUS_HP = 130;
 /** Fists model: the animator's eye in the model's own frame (fpv_fists.py EYE, in glTF axes). */
 const FIST_EYE = new THREE.Vector3(0, 0.70, -0.02);
 
-type Clip = 'bow' | 'talk' | 'idle' | 'jab' | 'cross' | 'hook' | 'kick' | 'block' | 'hithead' | 'hitbody' | 'down';
+type Clip = 'bow' | 'talk' | 'reach' | 'idle' | 'jab' | 'cross' | 'hook' | 'kick' | 'block' | 'hithead' | 'hitbody' | 'down';
 const ATTACKS: { clip: Clip; dmg: number; from: number; to: number }[] = [
   { clip: 'jab', dmg: 11, from: 0.25, to: 0.6 },
   { clip: 'cross', dmg: 15, from: 0.3, to: 0.65 },
@@ -29,6 +34,8 @@ const ATTACKS: { clip: Clip; dmg: number; from: number; to: number }[] = [
 ];
 
 export type DojoState = 'intro' | 'fight' | 'won' | 'lost';
+/** After a lost bout (seconds of state 'lost'): down, he walks up, the line, the hand, back on the feet, the bout. */
+const DOWN = 0.9, SAY_AGAIN = 1.5, OFFER = 1.9, RISE = 3.7, RISEN = 4.9, REMATCH = 5.5;
 
 export class Dojo {
   readonly scene = new THREE.Scene();
@@ -40,8 +47,8 @@ export class Dojo {
   morpheusHp = MORPHEUS_HP;
   /** A hit taken: damage after the guard. */
   onPlayerHit: (dmg: number, from: THREE.Vector3) => void = () => {};
-  /** Morpheus down (true) or the player (false); called once, some seconds after it happened. */
-  onEnd: (won: boolean) => void = () => {};
+  /** Morpheus down; called once, some seconds after it happened. (A lost bout starts over by itself.) */
+  onEnd: () => void = () => {};
   blocking = false;
 
   private morpheus: THREE.Object3D;
@@ -51,6 +58,8 @@ export class Dojo {
   private act: { clip: Clip; t: number; dur: number; attack?: (typeof ATTACKS)[number]; landed?: boolean } = { clip: 'bow', t: 0, dur: 1 };
   private nextAttack = 0;
   private strikers: THREE.Object3D[] = [];
+  private arms: Partial<Record<'Right' | 'Left', THREE.Object3D>> = {};
+  private reachSide?: 'Right' | 'Left';
   private hips?: THREE.Object3D;
   private morphBox: Blocker = { min: new THREE.Vector2(), max: new THREE.Vector2(), top: 2 };
   private said = false;
@@ -106,6 +115,8 @@ export class Dojo {
       if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; }
       if (/^mixamorig.?(RightHand|LeftHand|RightFoot|LeftFoot)$/.test(o.name)) this.strikers.push(o);
       if (/^mixamorig.?Hips$/.test(o.name)) this.hips = o;
+      const arm = /^mixamorig.?(Right|Left)Arm$/.exec(o.name);
+      if (arm) this.arms[arm[1] as 'Right' | 'Left'] = o;
     });
     s.add(this.morpheus);
     this.mixer = new THREE.AnimationMixer(this.morpheus);
@@ -247,14 +258,17 @@ export class Dojo {
       }
     } else if (this.state === 'fight') {
       this.fight(dt, dist, eye);
+    } else if (this.state === 'lost') {
+      this.helpUp(dt, dist, eye);
     } else if (this.stateT > 3.6 && !this.ended) {
       this.ended = true;
-      this.onEnd(this.state === 'won');
+      this.onEnd();
     }
 
     // a clip that has run out goes back to the guard
     if (this.state === 'fight' && this.act.clip !== 'idle' && this.progress >= 0.98) this.play('idle', 0.2);
     this.mixer.update(dt);
+    if (this.state === 'lost' && this.act.clip === 'reach') this.offerHand(eye);
     this.morphBox.min.set(me.x - 0.3, me.z - 0.3); this.morphBox.max.set(me.x + 0.3, me.z + 0.3);
 
     // the player's hands
@@ -315,10 +329,63 @@ export class Dojo {
           this.playerHp -= dmg;
           this.audio.punch(this.guard < 0.6);
           this.onPlayerHit(dmg, me.clone().setY(eye.y));
-          if (this.playerHp <= 0) { this.state = 'lost'; this.stateT = 0; this.play('idle', 0.3); this.hud.style.display = 'none'; this.fistAct('Lower', 0.15); window.setTimeout(() => this.audio.say('again'), 1400); }
+          if (this.playerHp <= 0) { this.state = 'lost'; this.stateT = 0; this.play('idle', 0.3); this.hud.style.display = 'none'; this.fistAct('Lower', 0.15); this.said = false; this.reachSide = undefined; this.punch = null; this.hold = { L: -1, R: -1 }; }
         }
       }
     }
+  }
+
+  /** How far the player is down, 0 (standing) to 1 (on the mat): the view sinks and tips with it. */
+  get knocked(): number {
+    if (this.state !== 'lost') return 0;
+    const t = this.stateT, e = (x: number) => { x = THREE.MathUtils.clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+    return t < RISE ? Math.min(1, t / DOWN) ** 2 : 1 - e((t - RISE) / (RISEN - RISE));
+  }
+
+  /** The player is down: he walks up, says it, offers his hand; the player gets up and the bout starts over. */
+  private helpUp(dt: number, dist: number, eye: THREE.Vector3): void {
+    const me = this.morpheus.position, t = this.stateT;
+    if (t > 0.6 && t < RISEN) {
+      // up to an arm's length of the fallen player
+      const gap = dist - 1.05;
+      const step = THREE.MathUtils.clamp(gap, -1, 1) * Math.min(1, dt * 1.6) * (Math.abs(gap) > 0.05 ? 1 : 0);
+      me.x += (eye.x - me.x) / Math.max(dist, 1e-3) * step;
+      me.z += (eye.z - me.z) / Math.max(dist, 1e-3) * step;
+    }
+    if (t >= SAY_AGAIN && !this.said) { this.said = true; this.audio.say('again'); }
+    if (t >= OFFER && this.act.clip !== 'reach' && t < RISEN) this.play('reach', 0.35, 1.8);
+    if (this.act.clip === 'reach' && this.progress > 0.62 && t < RISEN) this.current!.setEffectiveTimeScale(0.04); // holds the hand out
+    if (t >= RISEN && this.act.clip === 'reach') { this.play('idle', 0.5); this.fistAct('Raise', 0.2); }
+    if (t >= REMATCH) {
+      this.state = 'fight'; this.stateT = 0;
+      this.playerHp = PLAYER_HP; this.morpheusHp = MORPHEUS_HP; this.streak = 0;
+      this.nextAttack = 1.6;
+      this.hud.style.display = 'flex';
+      this.fistAct('Idle', 0.2);
+    }
+  }
+
+  /** The clip's arm points ahead and up; turn the upper arm so the hand goes down to the fallen player instead. */
+  private offerHand(eye: THREE.Vector3): void {
+    this.morpheus.updateMatrixWorld(true);
+    const hand = (side: 'Right' | 'Left') => this.arms[side]?.children[0]?.children[0];
+    if (!this.reachSide) {
+      // the hand the clip raises is the one offered
+      const y = (sd: 'Right' | 'Left') => hand(sd)?.getWorldPosition(new THREE.Vector3()).y ?? -1;
+      if (this.progress < 0.3) return;
+      this.reachSide = y('Right') >= y('Left') ? 'Right' : 'Left';
+    }
+    const arm = this.arms[this.reachSide], h = hand(this.reachSide);
+    if (!arm || !h || !arm.parent) return;
+    const sh = arm.getWorldPosition(new THREE.Vector3()), hp = h.getWorldPosition(new THREE.Vector3());
+    const cur = hp.sub(sh).normalize();
+    // (the camera sinks after this, in main: the fallen eye is lower by the knock-down; aimed a little below it, since the forearm bends up from the elbow)
+    const want = new THREE.Vector3(eye.x, eye.y - KNOCK_DROP * this.knocked - 0.15, eye.z).sub(sh).normalize();
+    const w = THREE.MathUtils.smoothstep(this.progress, 0.25, 0.6) * (1 - THREE.MathUtils.smoothstep(this.stateT, RISE + 0.6, RISEN));
+    const q = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(cur, want), w);
+    // a turn in world space, applied in the bone's parent space
+    const pq = arm.parent.getWorldQuaternion(new THREE.Quaternion());
+    arm.quaternion.premultiply(pq.clone().invert().multiply(q).multiply(pq));
   }
 
   /** The moment a punch of the player's reaches out: does it land on Morpheus, or on his guard, or on air? */

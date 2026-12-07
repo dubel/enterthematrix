@@ -6,11 +6,11 @@ import { Audio } from './audio';
 import { glyphAtlas } from './glyphs';
 import { Player } from './player';
 import { Post } from './post';
-import { VoidWorld } from './voidWorld';
+import { VoidWorld, LAST_SLAB } from './voidWorld';
 import { WhiteRoom } from './whiteRoom';
 import { Intro } from './intro';
 import { Sentinels } from './sentinels';
-import { Dojo } from './dojo';
+import { Dojo, KNOCK_DROP } from './dojo';
 import { decrypt, storedPassword, storePassword } from './vault';
 
 /** Seconds of straight sprinting that tear the white room open. */
@@ -19,7 +19,9 @@ const SPRINT_TO_BREAK = 5;
 const CROSSING = 10.5;
 const SETTLE = 4.5;
 /** Slabs to clear in the void before the sentinels come; strikes they need to take the player down. */
-const SENTINELS_AFTER = 3, HITS_TO_FALL = 4;
+/** The sentinels come once the player stands on this slab (counted from 1); at the door they strike all at once,
+ * and this many of those hits take the player down. */
+const SENTINELS_AFTER = 1, KILL_HITS = 3, DOOR_NEAR = 3.4;
 const FOV = 72;
 const FIGHT_KEYS = 'LPM / PPM cios · przytrzymaj: sierpowy · SPACJA garda';
 
@@ -45,7 +47,7 @@ const intro = new Intro(monitor, screenFace(monitor.scene), audio);
 const post = new Post(renderer, intro.scene, intro.camera, glyphs);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); intro.resize(); post.resize(); });
 
-type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'leave' | 'end';
+type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'end';
 let phase: Phase = 'intro';
 let phaseT = 0;
 let crossDir = 0;
@@ -55,6 +57,7 @@ let world: VoidWorld | null = null;
 let sentinels: Sentinels | null = null;
 let dojo: Dojo | null = null;
 let entering = false;          // enterDojo() waits for Morpheus to open
+let killHits = 0;              // hits of the joint strike at the door
 let fightHint = 0;
 let dojoParts: [GLTF, GLTF] | null = null;   // the dojo room and the fists (plain files)
 const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
@@ -90,7 +93,7 @@ void Promise.all([
       const push = new THREE.Vector3().subVectors(player.pos, from).setY(0).normalize();
       player.vel.addScaledVector(push, 3); player.vel.y = Math.max(player.vel.y, 2.5);
       player.pitch += 0.12;
-      if (sentinels!.hits >= HITS_TO_FALL && phase === 'void') { phase = 'fall'; phaseT = 0; player.locked = true; }
+      if (sentinels!.killing && ++killHits >= KILL_HITS && phase === 'void') { phase = 'fall'; phaseT = 0; player.locked = true; }
     };
     dojoParts = [room, fists];
     if (world) world.scene.add(sentinels.group);
@@ -136,10 +139,7 @@ async function enterDojo(): Promise<void> {
   if (!dojo) {
     dojo = new Dojo(dojoParts[0], m, dojoParts[1], env, audio, camera);
     dojo.onPlayerHit = () => { post.lens.uniforms.uHit.value = 1; player.pitch += 0.06; };
-    dojo.onEnd = (won) => {
-      if (won) { phase = 'end'; phaseT = 0; hint.textContent = 'Morfeusz leży. Ciąg dalszy nastąpi.'; }
-      else { phase = 'leave'; phaseT = 0; }
-    };
+    dojo.onEnd = () => { phase = 'end'; phaseT = 0; hint.textContent = 'Morfeusz leży. Ciąg dalszy nastąpi.'; };
   }
   sentinels?.stop();
   audio.musicTo(0, 1);
@@ -225,7 +225,15 @@ function frame(): void {
     camera.updateProjectionMatrix();
     if (phaseT >= CROSSING) { u.uTrans.value = 0; u.uAfter.value = 1; enterVoid(); }
   } else if (phase === 'void' || phase === 'fall') {
-    if (phase === 'void') player.locked = false;
+    if (phase === 'void') player.locked = !!sentinels?.killing;
+    // the door of light at the end of the cascade: a step or two short of it, they all come at once
+    if (phase === 'void' && sentinels && !sentinels.killing && world!.landed === LAST_SLAB &&
+        Math.hypot(player.pos.x - world!.door.x, player.pos.z - world!.door.z) < DOOR_NEAR) {
+      if (!sentinels.active) sentinels.start(camera.position);
+      killHits = 0;
+      sentinels.kill();
+    }
+    if (sentinels?.killing) { player.vel.x *= Math.exp(-dt * 6); player.vel.z *= Math.exp(-dt * 6); }
     player.update(dt);
     const respawn = world!.update(time, dt, camera.position, player.pos, player.grounded, beat);
     if (respawn) { player.pos.copy(respawn); player.vel.set(0, 0, 0); u.uAfter.value = 0.9; }
@@ -247,23 +255,22 @@ function frame(): void {
       if (phaseT > 0.2) audio.musicTo(0, 1.2);
       if (phaseT >= 1.6 && !entering) { entering = true; void enterDojo().finally(() => { entering = false; }); }
     }
-  } else if (phase === 'dojo' || phase === 'leave' || phase === 'end') {
+  } else if (phase === 'dojo' || phase === 'end') {
     const d = dojo!;
     player.update(dt);
     d.update(dt);
     if (d.state === 'fight' && fightHint === 0) { fightHint = 1; hint.textContent = FIGHT_KEYS; window.setTimeout(() => { if (hint.textContent === FIGHT_KEYS) hint.textContent = ''; }, 7000); }
+    // knocked down: the view sinks to the mat and tips over, and comes back up with his hand
+    const k = d.knocked;
+    player.locked = d.state === 'lost';
     if (d.state === 'lost') {
-      // knocked down: the view sinks to the mat and tips over
-      player.locked = true;
-      const k = Math.min(1, d.stateT / 0.9);
-      camera.position.y -= 1.35 * k * k;
+      camera.position.y -= KNOCK_DROP * k;
       camera.rotation.z = 0.5 * k;
-    }
-    if (phase === 'leave') {
-      fade.style.transition = 'none';
-      fade.style.opacity = String(Math.min(1, phaseT / 1.2));
-      if (phaseT >= 1.4) { enterVoid(); fade.style.transition = 'opacity 1.6s ease-out'; fade.style.opacity = '0'; }
-    }
+      // looking up at him while down
+      const m = d.target, dx = m.x - camera.position.x, dz = m.z - camera.position.z;
+      const want = Math.atan2(-dx, -dz); player.yaw += Math.atan2(Math.sin(want - player.yaw), Math.cos(want - player.yaw)) * Math.min(1, dt * 2);
+      player.pitch += ((0.62 * k) - player.pitch) * Math.min(1, dt * 2);
+    } else camera.rotation.z = 0;
     post.bloom.strength = 0.25; post.bloom.threshold = 0.85;
   }
   u.uHit.value = Math.max(0, u.uHit.value - dt / 0.6);

@@ -6,12 +6,16 @@ import { GLYPH_GRID } from './glyphs';
 /** Nodes of the source scene that are not part of this world (for now). */
 const DROP = ['CatMesh2', 'man_in_suit', 'Korpus'];
 const AHEAD = 26, BEHIND = 8; // platforms kept generated in front of / behind the player
+/** The cascade ends on this slab (index): a wide landing with the door of light at its far end. */
+export const LAST_SLAB = 4;
+const DOOR_W = 1.25, DOOR_H = 2.5;
 
 interface Slab { mesh: THREE.Mesh; floor: Floor; index: number }
 
 /**
- * The void: black space, the source tube of code around you, an endless cascade of
- * floating slabs to jump down, and code raining through all of it in time with the music.
+ * The void: black space, the source tube of code around you, a cascade of floating slabs to jump down,
+ * and code raining through all of it in time with the music. The cascade ends on a landing with a door of light:
+ * the way out, it seems; nobody reaches it (the sentinels see to that).
  */
 export class VoidWorld {
   readonly scene = new THREE.Scene();
@@ -27,6 +31,10 @@ export class VoidWorld {
   private cursor = { pos: new THREE.Vector3(), heading: 0, index: 0 };
   private rng = mulberry(7);
   private lastLanded = -1; // slab index last stood on; -1 = still on the arrival disc
+  /** The door's threshold (world, on the last slab's floor) and the way it faces (toward the arrival). */
+  readonly door = new THREE.Vector3();
+  private doorGroup?: THREE.Group;
+  private doorMat = doorMaterial();
 
   constructor(gltf: GLTF, glyphs: THREE.Texture, startHeading: number) {
     const s = this.scene;
@@ -112,7 +120,7 @@ export class VoidWorld {
     this.cursor.heading = startHeading;
     this.cursor.pos.set(-Math.sin(startHeading) * 4.6, 0, -Math.cos(startHeading) * 4.6);
     this.spawn.set(-Math.sin(startHeading) * -2.5, 0, -Math.cos(startHeading) * -2.5);
-    for (let i = 0; i < AHEAD; i++) this.addSlab();
+    while (this.cursor.index <= LAST_SLAB) this.addSlab();
   }
 
   /** Index of the slab last stood on (-1: the arrival disc). */
@@ -122,17 +130,20 @@ export class VoidWorld {
   restart(startHeading: number): void {
     for (const sl of this.slabs) { sl.mesh.removeFromParent(); this.floors.splice(this.floors.indexOf(sl.floor), 1); }
     this.slabs = [];
+    this.doorGroup?.removeFromParent();
     this.lastLanded = -1;
     this.rng = mulberry(7);
     this.cursor.index = 0;
     this.cursor.heading = startHeading;
     this.cursor.pos.set(-Math.sin(startHeading) * 4.6, 0, -Math.cos(startHeading) * 4.6);
-    for (let i = 0; i < AHEAD; i++) this.addSlab();
+    while (this.cursor.index <= LAST_SLAB) this.addSlab();
   }
 
   private addSlab(): void {
     const c = this.cursor, r = this.rng;
-    const w = 2.2 + r() * 1.6, d = 2.2 + r() * 1.8;
+    const last = c.index === LAST_SLAB;
+    let w = 2.2 + r() * 1.6, d = 2.2 + r() * 1.8;
+    if (last) { w = 5.5; d = 5.5; }
     // the path meanders but never doubles back
     if (c.index > 0) c.heading += (r() - 0.5) * 1.1; // the first slab lies straight ahead of the arrival
     const gap = c.index === 0 ? 1.2 : 1.3 + r() * 1.6 + Math.min(c.index, 40) * 0.015;
@@ -148,6 +159,38 @@ export class VoidWorld {
     const floor: Floor = { min: new THREE.Vector2(c.pos.x - w / 2, c.pos.z - d / 2), max: new THREE.Vector2(c.pos.x + w / 2, c.pos.z + d / 2), y: c.pos.y };
     this.floors.push(floor);
     this.slabs.push({ mesh, floor, index: c.index++ });
+    if (last) this.placeDoor(c.pos, c.heading, d);
+  }
+
+  /** A doorway of white light at the far edge of the landing, facing the way the player comes. */
+  private placeDoor(at: THREE.Vector3, heading: number, depth: number): void {
+    const g = new THREE.Group();
+    const dir = new THREE.Vector3(-Math.sin(heading), 0, -Math.cos(heading));
+    g.position.copy(at).addScaledVector(dir, depth / 2 - 0.6);
+    g.rotation.y = heading; // its front (+Z) looks back along the cascade
+    this.door.copy(g.position);
+    const light = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W, DOOR_H), this.doorMat);
+    light.position.y = DOOR_H / 2;
+    g.add(light);
+    // the halo: a wide soft glow around the opening
+    const halo = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W * 5, DOOR_H * 2.6), haloMaterial());
+    halo.position.set(0, DOOR_H / 2, -0.05);
+    g.add(halo);
+    // the frame
+    const frameMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.9, 0.5) });
+    const t = 0.09;
+    for (const [sx, sy, px, py] of [[t, DOOR_H + t, -(DOOR_W + t) / 2, (DOOR_H + t) / 2], [t, DOOR_H + t, (DOOR_W + t) / 2, (DOOR_H + t) / 2], [DOOR_W + 2 * t, t, 0, DOOR_H + t / 2]]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, t), frameMat);
+      b.position.set(px, py, 0);
+      g.add(b);
+    }
+    // the light it throws on the landing
+    const spill = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_W * 2.4, 3.2), haloMaterial(0.55));
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0, 0.02, 1.5);
+    g.add(spill);
+    this.doorGroup = g;
+    this.scene.add(g);
   }
 
   /** Keep the cascade endless around the slab the player last stood on. Returns a respawn point if they fell. */
@@ -165,7 +208,8 @@ export class VoidWorld {
       const on = this.slabs.find((s) => feet.x >= s.floor.min.x - 0.2 && feet.x <= s.floor.max.x + 0.2 && feet.z >= s.floor.min.y - 0.2 && feet.z <= s.floor.max.y + 0.2 && Math.abs(feet.y - s.floor.y) < 0.05);
       if (on) this.lastLanded = on.index;
     }
-    while (this.cursor.index < this.lastLanded + AHEAD) this.addSlab();
+    while (this.cursor.index <= LAST_SLAB && this.cursor.index < this.lastLanded + AHEAD) this.addSlab();
+    this.doorMat.uniforms.uTime.value = t;
     while (this.slabs.length && this.slabs[0].index < this.lastLanded - BEHIND) {
       const s = this.slabs.shift()!;
       s.mesh.removeFromParent();
@@ -179,6 +223,38 @@ export class VoidWorld {
     }
     return null;
   }
+}
+
+/** The opening: white, brightest in the middle, code faintly streaming through it. */
+function doorMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime; varying vec2 vUv;
+      void main(){
+        vec2 c = vUv - 0.5;
+        float core = 1.0 - smoothstep(0.0, 0.75, length(c * vec2(2.2, 1.1)));
+        float streak = 0.5 + 0.5 * sin(vUv.x * 60.0 + floor(vUv.y * 14.0 - uTime * 6.0) * 1.7);
+        float pulse = 0.9 + 0.1 * sin(uTime * 2.3);
+        vec3 col = mix(vec3(0.55, 0.85, 0.65), vec3(1.0), core) * (0.55 + 0.6 * core) * pulse;
+        col -= vec3(0.18, 0.04, 0.15) * streak * (1.0 - core);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+    toneMapped: false,
+  });
+}
+
+/** A soft additive glow, fading out from the centre of its plane. */
+function haloMaterial(strength = 1): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uK: { value: strength } },
+    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform float uK; varying vec2 vUv;
+      void main(){ float d = length((vUv - 0.5) * 2.0); float a = pow(max(0.0, 1.0 - d), 2.6) * 0.22 * uK; gl_FragColor = vec4(vec3(0.6, 1.0, 0.75) * a, 1.0); }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+  });
 }
 
 /** Vertical strips of falling code scattered through a box that wraps around the camera. */

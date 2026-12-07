@@ -140,6 +140,8 @@ export class Sentinels {
   private nextAttack = 0;
   private centre = new THREE.Vector3();
   private t = 0;
+  /** kill() has been called: the last, joint strike is under way. */
+  killing = false;
 
   constructor(private gltf: GLTF, env: THREE.Texture) {
     prepare(gltf.scene);
@@ -153,12 +155,12 @@ export class Sentinels {
   start(eye: THREE.Vector3): void {
     this.stop();
     this.active = true;
-    this.hits = 0; this.t = 0;
+    this.hits = 0; this.t = 0; this.killing = false;
     this.nextAttack = 3.2;
     this.centre.copy(eye);
     for (let i = 0; i < COUNT; i++) {
       const s = new Sentinel(this.gltf.scene, this.time, i);
-      s.radius = 45 + Math.random() * 12;
+      s.radius = 30 + Math.random() * 8;
       this.list.push(s);
       this.group.add(s.root);
     }
@@ -168,6 +170,15 @@ export class Sentinels {
     for (const s of this.list) this.group.remove(s.root);
     this.list = [];
     this.active = false;
+  }
+
+  /** All of them at once, from every side, one after another in quick succession: the end of the run. */
+  kill(): void {
+    if (this.killing) return;
+    this.killing = true;
+    this.nextAttack = Infinity;
+    this.onWindup();
+    this.list.forEach((s, i) => { s.enter('windup', s.root.position); s.stateT = -i * 0.12; });
   }
 
   update(dt: number, eye: THREE.Vector3): void {
@@ -203,7 +214,7 @@ export class Sentinels {
           break;
         case 'windup': {
           // back off a little, arms drawn back and fanned, eyes flaring
-          const k = Math.min(s.stateT / WINDUP, 1);
+          const k = Math.max(0, Math.min(s.stateT / (this.killing ? 0.45 : WINDUP), 1));
           s.root.position.lerp(orbitPos(ORBIT + 1.5), 1 - Math.exp(-dt * 3));
           curl = -0.28 * Math.sin(k * Math.PI * 0.5);
           if (k >= 1) s.enter('strike', s.root.position);
@@ -229,7 +240,7 @@ export class Sentinels {
       s.curl.value += (curl - s.curl.value) * Math.min(1, dt * (s.state === 'strike' ? 40 : 10));
       s.root.lookAt(eye);
       s.root.rotateX(HANG * (1 - Math.max(0, s.curl.value)));
-      const flare = s.state === 'windup' ? 1.2 + 3.5 * Math.min(s.stateT / WINDUP, 1) : s.state === 'strike' ? 5 : 1.2;
+      const flare = s.state === 'windup' ? 1.2 + 3.5 * Math.max(0, Math.min(s.stateT / WINDUP, 1)) : s.state === 'strike' ? 5 : 1.2;
       for (const g of s.glow) g.emissiveIntensity += (flare - g.emissiveIntensity) * Math.min(1, dt * 8);
     }
   }

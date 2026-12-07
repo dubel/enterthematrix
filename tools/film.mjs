@@ -59,14 +59,22 @@ await page.evaluate(() => {
       P.press('ShiftLeft', false); P.press('KeyW', false);
     } else if (g.phase === 'void' || g.phase === 'fall') {
       const w = g.world, slabs = w.slabs, cur = w.landed;
+      if (cur !== step.cur) { step.cur = cur; step.arrived = performance.now(); } // a breath on every slab
       const next = slabs.find((s) => s.index === cur + 1);
       const here = cur < 0 ? null : slabs.find((s) => s.index === cur);
-      if (next && g.phase === 'void' && g.debugSnapshot().phase === 'void') {
+      const door = !next && cur === slabs[slabs.length - 1].index;
+      if (door && g.phase === 'void' && !g.sentinels.killing) {
+        // the last slab: straight for the door of light
+        const d = w.door;
+        lerpYaw(Math.atan2(-(d.x - P.pos.x), -(d.z - P.pos.z)), 0.08);
+        P.pitch += (0 - P.pitch) * 0.05;
+        P.press('KeyW', now - (step.arrived ?? 0) > 1200); P.press('ShiftLeft', false);
+      } else if (next && g.phase === 'void' && g.debugSnapshot().phase === 'void') {
         const f = next.floor, cx = (f.min.x + f.max.x) / 2, cz = (f.min.y + f.max.y) / 2;
         const dx = cx - P.pos.x, dz = cz - P.pos.z, dist = Math.hypot(dx, dz);
         lerpYaw(Math.atan2(-dx, -dz), 0.08);
         P.pitch += (-0.25 - P.pitch) * 0.05;
-        const settled = now - (step.arrived ?? 0) > 2600;
+        const settled = now - (step.arrived ?? 0) > (cur < 0 ? 2600 : 1700);
         P.press('KeyW', settled); P.press('ShiftLeft', settled);
         // leave the slab at its edge, on a ballistic arc that ends on the next one's centre
         const h = here ? here.floor : { min: { x: -4.6, y: -4.6 }, max: { x: 4.6, y: 4.6 } };
@@ -78,7 +86,7 @@ await page.evaluate(() => {
           P.grounded = false;
         }
       } else { P.press('KeyW', false); P.press('ShiftLeft', false); }
-    } else if (g.dojo && (g.phase === 'dojo' || g.phase === 'leave' || g.phase === 'end')) {
+    } else if (g.dojo && (g.phase === 'dojo' || g.phase === 'end')) {
       P.press('KeyW', false); P.press('ShiftLeft', false);
       const d = g.dojo, m = d.morpheus.position;
       if (d.state !== 'lost') { lerpYaw(Math.atan2(-(m.x - P.pos.x), -(m.z - P.pos.z)), 0.1); P.pitch += (-0.05 - P.pitch) * 0.08; }
