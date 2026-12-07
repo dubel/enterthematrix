@@ -35,7 +35,7 @@ await G(() => { const P = window.__game.player; P.yaw = -Math.PI / 2; P.pitch = 
 console.log('arrive', await state());
 
 // walk up toward the man: the takeover
-await G(() => { const P = window.__game.player; P.pos.set(-4, 0, 2.4); P.yaw = Math.atan2(-(3 - -4), -(0.95 - 2.4)); });
+await G(() => { const P = window.__game.player; P.pos.set(-3, 0, 2.4); P.yaw = Math.atan2(-(3 - -3), -(0.95 - 2.4)); });
 await page.waitForFunction(() => window.__game.metro.state === 'take', { timeout: 5000 });
 await G(() => { window.__game.player.pos.set(-1, 0, 2.2); });
 for (const [ms, n] of [[1300, 'metro-take1'], [700, 'metro-take2'], [800, 'metro-take3']]) {
