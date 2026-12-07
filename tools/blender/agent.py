@@ -4,7 +4,10 @@
 # suffix (Hips_01, Spine_02...). Renamed to mixamorig:<name>, it takes the clips (FBX without skin) as they are;
 # the Mixamo auto-rigger refused it ("Unknown error while generating motion").
 #
-# blender -b -P tools/blender/agent.py -- assets/office/agent.glb assets/mixamo/agent /tmp/agent.glb
+# The fight clips of the metro (idle, jab, cross, hook, kick, block, hit reactions, knock-down) are Morpheus's
+# (assets/mixamo/anim_*.fbx): every further clip folder after the first is read too, its names kept.
+#
+# blender -b -P tools/blender/agent.py -- assets/office/agent.glb assets/mixamo/agent /tmp/agent.glb assets/mixamo
 import glob
 import os
 import re
@@ -14,7 +17,8 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-src, clipdir, dst = sys.argv[sys.argv.index("--") + 1:][:3]
+src, clipdir, dst, *more = sys.argv[sys.argv.index("--") + 1:]
+FIGHT = {"idle", "jab", "cross", "hook", "kick", "block", "hithead", "hitbody", "down"}
 MAX_VERTS = 30000
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -72,7 +76,10 @@ print("GLASSES at", tuple(round(v, 3) for v in glasses.matrix_world @ Vector(gla
 
 # clips
 arm.animation_data_create()
-for f in sorted(glob.glob(os.path.join(clipdir, "anim_*.fbx"))):
+files = sorted(glob.glob(os.path.join(clipdir, "anim_*.fbx")))
+for d in more:
+    files += [f for f in sorted(glob.glob(os.path.join(d, "anim_*.fbx"))) if os.path.basename(f)[5:-4] in FIGHT]
+for f in files:
     name = os.path.basename(f)[5:-4]
     before = set(bpy.context.scene.objects)
     bpy.ops.import_scene.fbx(filepath=f, automatic_bone_orientation=False)

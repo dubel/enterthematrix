@@ -12,6 +12,7 @@ import { Intro } from './intro';
 import { Sentinels } from './sentinels';
 import { Dojo, KNOCK_DROP } from './dojo';
 import { Office } from './office';
+import { Metro } from './metro';
 import { decrypt, storedPassword, storePassword } from './vault';
 
 /** Seconds of straight sprinting that tear the white room open. */
@@ -48,7 +49,7 @@ const intro = new Intro(monitor, screenFace(monitor.scene), audio);
 const post = new Post(renderer, intro.scene, intro.camera, glyphs);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); intro.resize(); post.resize(); });
 
-type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'end' | 'office' | 'caught' | 'out';
+type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'end' | 'office' | 'caught' | 'out' | 'metro' | 'metroDown' | 'metroOut';
 let phase: Phase = 'intro';
 let phaseT = 0;
 let crossDir = 0;
@@ -63,6 +64,7 @@ let fightHint = 0;
 let dojoParts: [GLTF, GLTF] | null = null;   // the dojo room and the fists (plain files)
 let officeParts: [GLTF, GLTF] | null = null; // the office furniture and the phone (plain files)
 let office: Office | null = null;
+let metro: Metro | null = null;
 const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 player.yaw = 0; // facing the TV
@@ -105,6 +107,7 @@ void Promise.all([
     if (world) world.scene.add(sentinels.group);
     if (q.get('world') === 'dojo') void enterDojo();
     if (q.get('world') === 'office') void enterOffice();
+    if (q.get('world') === 'metro') void enterMetro();
   });
 }).catch((e) => { hint.textContent = `błąd ładowania: ${e instanceof Error ? e.message : e}`; throw e; });
 
@@ -147,7 +150,7 @@ async function enterDojo(): Promise<void> {
   const m = await morpheus;
   if (!dojo) {
     dojo = new Dojo(dojoParts[0], m, dojoParts[1], env, audio, camera);
-    dojo.onPlayerHit = () => { post.lens.uniforms.uHit.value = 1; player.pitch += 0.06; };
+    dojo.bout.onPlayerHit = () => { post.lens.uniforms.uHit.value = 1; player.pitch += 0.06; };
     dojo.onEnd = () => { phase = 'end'; phaseT = 0; };
   }
   sentinels?.stop();
@@ -177,7 +180,7 @@ async function enterOffice(): Promise<void> {
   if (!office) {
     office = new Office(officeParts[0], a, officeParts[1], env, audio, camera, player);
     office.onCaught = () => { phase = 'caught'; phaseT = 0; post.lens.uniforms.uHit.value = 1; audio.hit(); player.locked = true; };
-    office.onEnd = () => { phase = 'out'; phaseT = 0; player.locked = true; hint.textContent = 'Jesteś na zewnątrz. Ciąg dalszy nastąpi.'; };
+    office.onEnd = () => { phase = 'out'; phaseT = 0; player.locked = true; };
   }
   const u = post.lens.uniforms;
   u.uTrans.value = 0; u.uAfter.value = 0; u.uCode.value = 0; u.uFlash.value = 0;
@@ -192,6 +195,36 @@ async function enterOffice(): Promise<void> {
   window.setTimeout(() => { if (hint.textContent === OFFICE_KEYS) hint.textContent = ''; }, 8000);
   fade.style.transition = 'none'; fade.style.opacity = '1';
   requestAnimationFrame(() => { fade.style.transition = 'opacity 1.8s ease-out'; fade.style.opacity = '0'; });
+}
+
+const METRO_KEYS = 'WASD · LPM / PPM cios · SPACJA garda · E odbierz';
+
+/** The metro: after the office, and the fight again every time the agent puts the player down. */
+async function enterMetro(): Promise<void> {
+  if (!dojoParts) return;
+  const a = await agent;
+  if (dojo) { dojo.dispose(); dojo = null; }
+  if (office) { office.leave(); office = null; }
+  if (!metro) {
+    metro = new Metro(a, dojoParts[1], glyphs, env, audio, camera, player);
+    metro.bout.onPlayerHit = () => { post.lens.uniforms.uHit.value = 1; player.pitch += 0.06; };
+    metro.onDown = () => { phase = 'metroDown'; phaseT = 0; player.locked = true; };
+    metro.onEnd = () => { phase = 'metroOut'; phaseT = 0; player.locked = true; };
+    metro.onHint = (t) => { hint.textContent = t; };
+  }
+  const u = post.lens.uniforms;
+  u.uTrans.value = 0; u.uAfter.value = 0; u.uCode.value = 0; u.uFlash.value = 0;
+  camera.fov = FOV; camera.updateProjectionMatrix(); camera.rotation.z = 0;
+  post.scene = metro.scene; post.camera = camera;
+  player.floorsOnly = false; player.floors = []; player.blockers = metro.blockers;
+  player.pos.copy(metro.spawn); player.vel.set(0, 0, 0);
+  player.yaw = metro.spawnYaw; player.pitch = 0; player.locked = false; player.canJump = false;
+  metro.arrive();
+  phase = 'metro'; phaseT = 0;
+  hint.textContent = METRO_KEYS;
+  window.setTimeout(() => { if (hint.textContent === METRO_KEYS) hint.textContent = ''; }, 8000);
+  fade.style.transition = 'none'; fade.style.opacity = '1';
+  requestAnimationFrame(() => { fade.style.transition = 'opacity 2.2s ease-out'; fade.style.opacity = '0'; });
 }
 
 function enterRoom(): void {
@@ -218,11 +251,11 @@ function gesture(e?: KeyboardEvent): void {
 intro.unlock = async (pw) => { const ok = await audio.unlock(pw); if (ok) { storePassword(pw); openSealed(pw); } return ok; };
 const known = storedPassword();
 if (known) void audio.unlock(known).then((ok) => { if (ok) { intro.granted(); openSealed(known); } else storePassword(null); });
-addEventListener('keydown', (e) => { if (!e.repeat) gesture(e); if (e.code === 'KeyE' && phase === 'office') office?.use(); });
+addEventListener('keydown', (e) => { if (!e.repeat) gesture(e); if (e.code === 'KeyE' && phase === 'office') office?.use(); if (e.code === 'KeyE' && phase === 'metro') metro?.use(); });
 renderer.domElement.addEventListener('click', () => gesture());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === renderer.domElement;
-  hint.textContent = locked || phase === 'intro' ? '' : phase === 'dojo' ? `kliknij, aby wrócić · WASD · ${FIGHT_KEYS}` : phase === 'office' ? `kliknij, aby wrócić · ${OFFICE_KEYS}` : 'kliknij, aby wrócić · WASD · mysz · SHIFT bieg · SPACJA skok';
+  hint.textContent = locked || phase === 'intro' ? '' : phase === 'dojo' ? `kliknij, aby wrócić · WASD · ${FIGHT_KEYS}` : phase === 'office' ? `kliknij, aby wrócić · ${OFFICE_KEYS}` : phase === 'metro' ? `kliknij, aby wrócić · ${METRO_KEYS}` : 'kliknij, aby wrócić · WASD · mysz · SHIFT bieg · SPACJA skok';
 });
 if (q.has('shot')) intro.start();
 
@@ -325,7 +358,33 @@ function frame(): void {
       fade.style.transition = 'none'; fade.style.opacity = String(Math.min(1, Math.max(0, phaseT - 0.6) / 1.0));
       if (phaseT > 2 && !entering) { entering = true; void enterOffice().finally(() => { entering = false; }); }
     }
-    if (phase === 'out') fade.style.opacity = String(Math.min(0.85, phaseT / 3));
+    if (phase === 'out') {
+      // out of the window: dark, and down into the metro
+      fade.style.transition = 'none'; fade.style.opacity = String(Math.min(1, phaseT / 2.5));
+      if (phaseT > 3 && !entering) { entering = true; void enterMetro().finally(() => { entering = false; }); }
+    }
+  } else if (phase === 'metro' || phase === 'metroDown' || phase === 'metroOut') {
+    const m = metro!;
+    player.update(dt);
+    m.update(dt);
+    u.uCode.value = m.code; u.uAfter.value = m.glitch; u.uFlash.value = m.flash;
+    post.bloom.strength = 0.45; post.bloom.threshold = 0.8;
+    if (phase === 'metroDown') {
+      // down on the platform: the view sinks and tips, the station goes dark, and the fight starts over
+      camera.position.y -= Math.min(1, phaseT / 0.8) ** 2 * KNOCK_DROP;
+      camera.rotation.z = 0.5 * Math.min(1, phaseT / 0.8);
+      fade.style.transition = 'none'; fade.style.opacity = String(Math.min(1, Math.max(0, phaseT - 1.2) / 1.0));
+      if (phaseT > 2.6) {
+        m.retry(); phase = 'metro'; phaseT = 0;
+        fade.style.transition = 'opacity 1.2s ease-out'; fade.style.opacity = '0';
+      }
+    }
+    if (phase === 'metroOut') {
+      // the receiver at the ear: the station dissolves into code, then light
+      u.uCode.value = Math.min(1, phaseT / 2.5); u.uAfter.value = Math.min(1, phaseT / 3);
+      u.uFlash.value = Math.max(0, (phaseT - 3) / 1.2) ** 2;
+      if (phaseT > 4.2) { fade.style.transition = 'none'; fade.style.opacity = String(Math.min(0.9, (phaseT - 4.2) / 1.5)); hint.textContent = 'Wyszedłeś. Ciąg dalszy nastąpi.'; }
+    }
   }
   u.uHit.value = Math.max(0, u.uHit.value - dt / 0.6);
   if (phase === 'room' || phase === 'crossing') { const g = THREE.MathUtils.smoothstep(u.uTrans.value, 0.42, 0.75); post.bloom.strength = 1.6 * g; post.bloom.threshold = 0.95 - 0.75 * g; } // the white world must not bloom
@@ -355,7 +414,7 @@ function screenFace(root: THREE.Object3D): { center: THREE.Vector3; width: numbe
 (window as unknown as { __game: unknown }).__game = {
   player, audio, post, intro, get phase() { return phase; },
   get physics() { return intro.ready; },
-  startCrossing, enterVoid, enterDojo, enterOffice, get office() { return office; },
+  startCrossing, enterVoid, enterDojo, enterOffice, enterMetro, get office() { return office; }, get metro() { return metro; },
   get sentinels() { return sentinels; }, get dojo() { return dojo; }, get world() { return world; },
   debugSnapshot: () => ({ phase, pos: player.pos.toArray().map((v) => +v.toFixed(2)), sprint: +player.sprintTime.toFixed(2), grounded: player.grounded }),
 };

@@ -239,6 +239,119 @@ export class Audio {
     this.whoosh(0.2, 0.5);
   }
 
+  /** A pay phone's bell: two strikes of a double gong, every 3 s, until the returned function stops it. */
+  bell(): () => void {
+    const g = this.ctx.createGain(); g.gain.value = 0; g.connect(this.sfx);
+    const trem = this.ctx.createGain(); trem.gain.value = 0; trem.connect(g);
+    const os = [1046, 1568, 2093, 2637].map((f, i) => {
+      const o = this.ctx.createOscillator(); o.frequency.value = f;
+      const k = this.ctx.createGain(); k.gain.value = [0.5, 0.3, 0.2, 0.08][i];
+      o.connect(k).connect(trem); o.start(); return o;
+    });
+    // the striker: a fast flutter on the gongs
+    const lfo = this.ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 22;
+    const depth = this.ctx.createGain(); depth.gain.value = 0.5; lfo.connect(depth).connect(trem.gain); lfo.start();
+    trem.gain.value = 0.5;
+    let t = this.ctx.currentTime + 0.05, alive = true;
+    const plan = () => {
+      if (!alive) return;
+      for (const at of [t, t + 0.55]) {
+        g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.07, at + 0.01);
+        g.gain.setValueAtTime(0.07, at + 0.38); g.gain.exponentialRampToValueAtTime(0.0005, at + 0.5);
+      }
+      t += 3.0;
+      window.setTimeout(plan, 2500);
+    };
+    plan();
+    return () => {
+      alive = false;
+      const now = this.ctx.currentTime;
+      g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(0, now);
+      for (const o of [...os, lfo]) o.stop(now + 0.05);
+    };
+  }
+
+  /** A train in the tunnel: rumble, the clack of the rail joints and the squeal of the wheels, all of it set each
+   * frame by `level` (0 far, 1 passing) and `speed` (m/s); a horn on demand. */
+  train(): { level: (k: number, speed: number) => void; horn: () => void; stop: () => void } {
+    const t0 = this.ctx.currentTime;
+    const out = this.ctx.createGain(); out.gain.value = 0; out.connect(this.sfx);
+    const noise = (): AudioBufferSourceNode => { const s = this.ctx.createBufferSource(); s.buffer = this.noise; s.loop = true; s.start(t0, Math.random()); return s; };
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 180;
+    const rumble = this.ctx.createGain(); rumble.gain.value = 1.4;
+    noise().connect(lp).connect(rumble).connect(out);
+    const sq = this.ctx.createBiquadFilter(); sq.type = 'bandpass'; sq.frequency.value = 3100; sq.Q.value = 14;
+    const squeal = this.ctx.createGain(); squeal.gain.value = 0;
+    noise().connect(sq).connect(squeal).connect(out);
+    const clackBus = this.ctx.createGain(); clackBus.gain.value = 0.9; clackBus.connect(out);
+    let speed = 20, alive = true, next = t0;
+    const clacks = () => { // a pair of wheel sets over a joint, at the train's pace
+      if (!alive) return;
+      const now = this.ctx.currentTime;
+      while (next < now + 0.3) {
+        for (const d of [0, 0.09]) {
+          const at = next + d, src = this.ctx.createBufferSource(); src.buffer = this.noise;
+          const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 2;
+          const k = this.ctx.createGain(); k.gain.setValueAtTime(0.5, at); k.gain.exponentialRampToValueAtTime(0.001, at + 0.06);
+          src.connect(bp).connect(k).connect(clackBus); src.start(at, Math.random() * 0.5, 0.08);
+        }
+        next += Math.max(0.12, 12 / Math.max(speed, 1));
+      }
+      window.setTimeout(clacks, 120);
+    };
+    clacks();
+    return {
+      level: (k, v) => {
+        speed = v;
+        const now = this.ctx.currentTime;
+        out.gain.setTargetAtTime(0.5 * k * k, now, 0.08);
+        lp.frequency.setTargetAtTime(140 + 500 * k, now, 0.1);
+        squeal.gain.setTargetAtTime(0.25 * k * k * Math.min(1, v / 25), now, 0.1);
+      },
+      horn: () => {
+        const t = this.ctx.currentTime;
+        for (const f of [311, 370, 466]) {
+          const o = this.ctx.createOscillator(), k = this.ctx.createGain(), f2 = this.ctx.createBiquadFilter();
+          o.type = 'sawtooth'; o.frequency.value = f; f2.type = 'lowpass'; f2.frequency.value = 1600;
+          k.gain.setValueAtTime(0, t); k.gain.linearRampToValueAtTime(0.06, t + 0.05);
+          k.gain.setValueAtTime(0.06, t + 1.1); k.gain.linearRampToValueAtTime(0, t + 1.3);
+          o.connect(f2).connect(k).connect(this.sfx); o.start(t); o.stop(t + 1.35);
+        }
+      },
+      stop: () => { alive = false; out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3); window.setTimeout(() => out.disconnect(), 2000); },
+    };
+  }
+
+  /** A body taken over: a fall through the registers under a hail of digital crackle, `dur` seconds. */
+  takeover(dur = 3): void {
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(1400, t); o.frequency.exponentialRampToValueAtTime(48, t + dur);
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.07, t + 0.2); g.gain.setValueAtTime(0.07, t + dur * 0.8); g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(lp).connect(g).connect(this.sfx); o.start(t); o.stop(t + dur + 0.05);
+    // the crackle: short square blips and noise grains at random, densest in the middle
+    for (let i = 0; i < dur * 40; i++) {
+      const at = t + Math.random() * dur, k = Math.sin(Math.PI * (at - t) / dur);
+      if (Math.random() > 0.3 + 0.7 * k) continue;
+      if (Math.random() < 0.5) {
+        const b = this.ctx.createOscillator(), bg = this.ctx.createGain();
+        b.type = 'square'; b.frequency.value = 200 + Math.random() * 3000;
+        bg.gain.setValueAtTime(0.025 * k + 0.01, at); bg.gain.setValueAtTime(0, at + 0.02 + Math.random() * 0.03);
+        b.connect(bg).connect(this.sfx); b.start(at); b.stop(at + 0.06);
+      } else this.tvStaticAt(at, 0.03 + Math.random() * 0.05, 0.08 * k + 0.02);
+    }
+    this.thump(40, 0.6, 0.6);
+  }
+
+  private tvStaticAt(at: number, dur: number, gain: number): void {
+    const src = this.ctx.createBufferSource(); src.buffer = this.noise;
+    const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+    const g = this.ctx.createGain(); g.gain.setValueAtTime(gain, at); g.gain.setValueAtTime(0, at + dur);
+    src.connect(hp).connect(g).connect(this.sfx); src.start(at, Math.random() * 0.5, dur + 0.02);
+  }
+
   private thump(freq: number, gain: number, dur: number): void {
     const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.frequency.setValueAtTime(freq * 2, t); o.frequency.exponentialRampToValueAtTime(freq, t + dur * 0.5);

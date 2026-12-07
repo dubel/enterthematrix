@@ -1,7 +1,8 @@
 // Headless check of the office floor (?world=office).
 // usage: [BASE=url] node tools/office.mjs
 // Shots: the start by the ringing phone, the call, a crouch behind a cubicle, an agent in view; then the player is
-// stood in front of an agent (caught, the floor starts over) and finally carried to the service window (out).
+// stood in front of an agent (caught, the floor starts over) and finally carried to the service window (out), and on
+// into the metro.
 // The password comes from .secrets/HASLO.txt (stored as a returning browser would have it).
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
@@ -50,4 +51,7 @@ await sleep(1500);
 await G(() => window.__game.player.press('KeyW', false));
 await shot('office-out');
 console.log('end', JSON.stringify(await state()));
+// and down into the metro
+await page.waitForFunction(() => window.__game.phase === 'metro', { timeout: 15000 }).then(() => console.log('on to the metro'), () => { console.log('FAIL no metro'); process.exitCode = 1; });
+await sleep(2500); await shot('office-metro');
 await browser.close();

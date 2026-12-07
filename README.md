@@ -1,12 +1,13 @@
 # Enter the Matrix
 
-A short Three.js piece in five acts:
+A short Three.js piece in six acts:
 
 1. **Cold open**: a worn CRT asks for the password, then in the dark types its messages one key at a time, then a knock at the door. Any key takes you through the glass.
 2. **White room**: an endless white construct with two armchairs and an old TV that flips channels. Walk with WASD and the mouse, run with Shift. Sprint in one direction for 5 seconds and the white tears open.
 3. **The void**: falling code and a cascade of slabs to jump down (Space), pulsing with the music, ending on a landing with a glowing door. The sentinels come from all sides and lash out with their tentacles on the way down; a step short of the door they all strike at once, every time, and the world bleaches out.
 4. **The dojo**: Morpheus bows and asks if that is air you are breathing. Then a bare-knuckle fight: left / right mouse button for the left / right fist (hold for a hook), Space for the guard. Lose and he helps you up ("Again.") and the bout starts over; beat him and the story goes on.
 5. **The office**: a floor of 90s cubicles under tube lights. A phone rings by the south wall (E to answer); the voice on it points to a service window in the far corner. Anonymous agents in black suits and dark glasses walk the aisles: each sees in a cone, the cubicle walls hide you only when you crouch (C or Ctrl), and running is heard. Seen for long enough, an agent gives chase; caught, the floor starts over.
+6. **The metro**: a tiled platform at night, built from boxes and canvas textures; an express runs through without stopping. A pay phone rings at the far end. Half way, a man waits at the edge, until an agent takes him over: the body turns to green code from the crown down (a shader on the model: the clothes change under a sweeping front, the skin tears and drops out in cells, glyphs crawl over it and peel off as sprites) and steps out in a black suit. The fight is the dojo's, against the agent; he always gets up again, so knock him down at the edge of the platform, onto the tracks, where the next train takes him. Then the phone (E), and out.
 
 ## Run
 
@@ -16,7 +17,7 @@ npm run dev        # http://localhost:5173
 npm run build      # static site in dist/ (relative paths, any sub-path)
 ```
 
-Debug URL parameters: `?world=room`, `?world=void`, `?world=dojo` (needs the password stored), `?tp=0.6` (freeze the transition lens at that point), `?shot` (start the intro without a gesture).
+Debug URL parameters: `?world=room`, `?world=void`, `?world=dojo`, `?world=office`, `?world=metro` (the last three need the password stored), `?tp=0.6` (freeze the transition lens at that point), `?shot` (start the intro without a gesture).
 
 ## Password
 
@@ -33,7 +34,8 @@ MATRIX_PASSWORD=... node tools/encrypt.mjs assets/audio/clubbed.mp3 public/asset
 
 `node tools/flow.mjs` runs the cold open end to end in headless Chrome (reads the password from `.secrets/HASLO.txt`).
 `node tools/fight.mjs void` checks the sentinels (a wind-up, a hit, the door, the joint strike, the fall into the dojo); `node tools/fight.mjs dojo` lets a bot fight Morpheus (`SMART=1`: a bot that guards; `LOSE=1`: a bout lost on purpose, to see him help the player up).
-`node tools/office.mjs` walks the office (the call, a crouch, an agent who catches the player, the window).
+`node tools/office.mjs` walks the office (the call, a crouch, an agent who catches the player, the window, on into the metro).
+`node tools/metro.mjs` plays the metro (the express, the takeover, the fight, a lost round, a knock-down that he gets up from, one onto the tracks, the train, the phone, the way out).
 `RECORD=out.mp4 node tools/film.mjs` records an autopilot run from the white room to the end of the bout, with sound.
 
 ### Model pipeline (Blender, `tools/blender/`)
@@ -41,7 +43,7 @@ MATRIX_PASSWORD=... node tools/encrypt.mjs assets/audio/clubbed.mp3 public/asset
 - `sentinel.py`: the ~170 pieces of the sentinel joined per part (body, ten arms) and decimated to ~80k vertices; each arm stays its own node so the page can bend it into a tentacle.
 - `to_mixamo.py`: Morpheus as FBX for the Mixamo auto-rigger (`NOTEX=1`: without textures, under the upload limit).
 - `office.py`: the office pack cut into modules (a workstation with its cubicle walls, printers, cooler, cabinet, plant, fan, boxes), each joined with its origin on the floor.
-- `agent.py`: the suited man with plain dark glasses added; his skeleton already uses Mixamo's bone names (with numeric suffixes), so renamed it takes the Mixamo clips (`assets/mixamo/agent/anim_*.fbx`: walk, look around, run, strike) without the auto-rigger. Sealed like Morpheus.
+- `agent.py`: the suited man with plain dark glasses added; his skeleton already uses Mixamo's bone names (with numeric suffixes), so renamed it takes the Mixamo clips (`assets/mixamo/agent/anim_*.fbx`: walk, look around, run, strike) without the auto-rigger, and Morpheus's fight clips for the metro (`assets/mixamo/anim_*.fbx`, passed as a further folder). Sealed like Morpheus.
 - `morpheus.py`: the rigged character from Mixamo, the scan's material put back, and the clips (`assets/mixamo/anim_*.fbx`: bow, talk, reaching out, fight idle, jab, hook, cross, kick, block, two hit reactions, knock-down) as one GLB, then sealed.
 
 ## Credits
@@ -65,7 +67,7 @@ All were converted to WebP textures and meshopt compression with gltf-transform.
 
 Animations of Morpheus and the agents: Mixamo (Adobe), used under the Mixamo terms; shipped only inside the sealed model.
 
-Punch sounds: "Punch Flesh", "Hard Punch Flesh", "Punch Gut" by Gravity Sound, CC BY 4.0. Tentacle hits: Freesound "VisceralBulletImpacts" by u1769092 (423301), CC0. The sentinels' shriek, the swish of the fists, the phone's ring and the agents' alarm are synthesised.
+Punch sounds: "Punch Flesh", "Hard Punch Flesh", "Punch Gut" by Gravity Sound, CC BY 4.0. Tentacle hits: Freesound "VisceralBulletImpacts" by u1769092 (423301), CC0. The sentinels' shriek, the swish of the fists, the phone's ring, the agents' alarm, the pay phone's bell, the trains (rumble, rail joints, wheel squeal, horn) and the crackle of a takeover are synthesised.
 
 Footstep recordings are reused from an earlier project of the author. Keyboard clicks and TV static are synthesised in WebAudio.
 

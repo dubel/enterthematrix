@@ -4,6 +4,8 @@
 //
 //   node tools/film.mjs                 headless dry run (prints the phases)
 //   WORLD=office ...                    the office floor alone: the phone, then a crouch along the walls to the window
+//   WORLD=metro ...                     the metro alone: the express, the takeover, the fight (the agent driven to the
+//                                       edge), the train, the phone
 //   RECORD=out.mp4 node tools/film.mjs  a Chrome window in kiosk mode on the desktop, recorded with sound
 //                                       (gpu-screen-recorder: monitor MONITOR, default eDP-1; desktop audio)
 // The password comes from .secrets/HASLO.txt.
@@ -13,7 +15,7 @@ import fs from 'node:fs';
 
 const base = process.env.BASE ?? 'http://localhost:5173/';
 const rec = process.env.RECORD;
-const only = process.env.WORLD === 'office' ? 'office' : 'room';
+const only = ['office', 'metro'].includes(process.env.WORLD) ? process.env.WORLD : 'room';
 const pw = fs.readFileSync('.secrets/HASLO.txt', 'utf8').trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // a fresh profile with Chrome's translate offer off (the page is Polish; the bubble would sit in the shot)
@@ -103,6 +105,37 @@ await page.evaluate(() => {
       if (step.oi === 0 && close) { P.press('KeyW', false); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); step.oi = 1; step.wait = now; }
       else P.press('KeyW', !close && (step.oi === 0 || now - (step.wait ?? 0) > 2500));
       if (close && step.oi > 0 && step.oi < W.length - 1 && (!gate || gate())) step.oi++;
+    } else if (g.metro && g.phase === 'metro') {
+      const m = g.metro, b = m.bout, a = m.agent.position, look = (x, y, z, k = 0.08) => {
+        lerpYaw(Math.atan2(-(x - P.pos.x), -(z - P.pos.z)), k);
+        P.pitch += (Math.atan2(y - (P.pos.y + 1.6), Math.hypot(x - P.pos.x, z - P.pos.z)) - P.pitch) * 0.06;
+      };
+      P.press('ShiftLeft', false);
+      if (m.state === 'arrive') {
+        // the express first, then along the platform toward the man at the edge
+        const t = m.train;
+        if (t.running && t.x + 72 > -40) { P.press('KeyW', false); look(Math.max(t.nearest(P.pos.x), P.pos.x - 6), 1.2, -2.3, 0.05); }
+        else { P.press('KeyW', true); look(P.pos.x + 10, 1.4, 2.0 + (P.pos.x > -18 ? 0 : 0.4), 0.04); }
+      } else if (m.state === 'take') { P.press('KeyW', Math.hypot(a.x - P.pos.x, a.z - P.pos.z) > 2.6); look(a.x, 1.25, a.z, 0.08); } // close in: the takeover is the shot
+      else if (m.state === 'fight' || m.state === 'rise') {
+        // on the wall side of him, a little too close, so that he gives ground toward the edge
+        P.press('KeyW', false);
+        const tx = a.x, tz = a.z + 0.95, k = Math.min(1, 1.6 / 60);
+        if (m.state === 'fight') { P.pos.x += (tx - P.pos.x) * k; P.pos.z += (Math.min(tz, 4.3) - P.pos.z) * k; }
+        look(a.x, 1.35, a.z, 0.12);
+        const coming = b.act.attack && !b.act.landed;
+        b.blocking = !!coming && Math.random() < 0.93;
+        if (m.state === 'fight' && !coming && now - lastPunch > 420 + Math.random() * 300) { lastPunch = now; b.throw(Math.random() < 0.55 ? (Math.random() < 0.5 ? 'JabL' : 'JabR') : (Math.random() < 0.5 ? 'HookL' : 'HookR')); }
+      } else if (m.state === 'fall' || m.state === 'train') {
+        b.blocking = false; P.press('KeyW', false);
+        if (m.state === 'fall' && m.stateT > 2.6) look(m.train.x, 0.8, -2.3, 0.04); else look(a.x, a.y + 0.9, a.z, 0.06);
+      } else if (m.state === 'free') {
+        // to the phone
+        const tx = 28.3, tz = 3.6, d = Math.hypot(tx - P.pos.x, tz - P.pos.z);
+        if (d > 0.4) { P.press('KeyW', m.stateT > 1.5); look(tx, 1.5, tz, 0.05); }
+        else { P.press('KeyW', false); look(28.4, 1.35, 5, 0.06); if (!step.answered) { step.answered = now; } else if (now - step.answered > 1500) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); }
+      }
+    } else if (g.phase === 'metroDown' || g.phase === 'metroOut') { P.press('KeyW', false); if (g.metro) g.metro.bout.blocking = false;
     } else if (g.phase === 'caught') { P.press('KeyW', false); step.oi = 0;
     } else if (g.dojo && (g.phase === 'dojo' || g.phase === 'end')) {
       P.press('KeyW', false); P.press('ShiftLeft', false);
@@ -125,11 +158,12 @@ await page.evaluate(() => {
 const t0 = Date.now();
 let last = '';
 for (;;) {
-  const s = await page.evaluate(() => { const g = window.__game; return { phase: g.phase, alert: g.office ? +g.office.alert.toFixed(1) : undefined, dbg: g.office ? [g.player.pos.x.toFixed(1), g.player.pos.z.toFixed(1), ...g.office.agentList.map((a) => a.state[0] + a.root.position.x.toFixed(0) + ',' + a.root.position.z.toFixed(0))].join(' ') : undefined, landed: g.world?.landed, hits: g.sentinels?.hits, st: g.dojo?.state, you: g.dojo?.playerHp, mor: g.dojo?.morpheusHp }; });
+  const s = await page.evaluate(() => { const g = window.__game; return { phase: g.phase, metro: g.metro ? [g.metro.state, Math.round(g.metro.bout.playerHp), Math.round(g.metro.bout.foeHp), g.metro.agent.position.z.toFixed(1)].join(' ') : undefined, alert: g.office ? +g.office.alert.toFixed(1) : undefined, dbg: g.office ? [g.player.pos.x.toFixed(1), g.player.pos.z.toFixed(1), ...g.office.agentList.map((a) => a.state[0] + a.root.position.x.toFixed(0) + ',' + a.root.position.z.toFixed(0))].join(' ') : undefined, landed: g.world?.landed, hits: g.sentinels?.hits, st: g.dojo?.state, you: g.dojo?.playerHp, mor: g.dojo?.morpheusHp }; });
   const line = JSON.stringify(s);
   if (line !== last) { console.log(((Date.now() - t0) / 1000).toFixed(1), line); last = line; }
   if (only === 'room' && (s.st === 'won' || s.st === 'lost')) { await sleep(4500); break; }
-  if (s.phase === 'out') { await sleep(4000); break; }
+  if (only === 'office' && s.phase === 'out') { await sleep(4000); break; }
+  if (s.phase === 'metroOut') { await sleep(6500); break; }
   if (Date.now() - t0 > 240000) { console.log('timeout'); break; }
   await sleep(250);
 }
