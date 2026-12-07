@@ -11,6 +11,7 @@ import { WhiteRoom } from './whiteRoom';
 import { Intro } from './intro';
 import { Sentinels } from './sentinels';
 import { Dojo, KNOCK_DROP } from './dojo';
+import { Office } from './office';
 import { decrypt, storedPassword, storePassword } from './vault';
 
 /** Seconds of straight sprinting that tear the white room open. */
@@ -47,7 +48,7 @@ const intro = new Intro(monitor, screenFace(monitor.scene), audio);
 const post = new Post(renderer, intro.scene, intro.camera, glyphs);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); intro.resize(); post.resize(); });
 
-type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'end';
+type Phase = 'intro' | 'room' | 'crossing' | 'void' | 'fall' | 'dojo' | 'end' | 'office' | 'caught' | 'out';
 let phase: Phase = 'intro';
 let phaseT = 0;
 let crossDir = 0;
@@ -60,6 +61,8 @@ let entering = false;          // enterDojo() waits for Morpheus to open
 let killHits = 0;              // hits of the joint strike at the door
 let fightHint = 0;
 let dojoParts: [GLTF, GLTF] | null = null;   // the dojo room and the fists (plain files)
+let officeParts: [GLTF, GLTF] | null = null; // the office furniture and the phone (plain files)
+let office: Office | null = null;
 const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 player.yaw = 0; // facing the TV
@@ -84,7 +87,9 @@ void Promise.all([
     loader.loadAsync(`${base}assets/models/sentinel.glb`),
     loader.loadAsync(`${base}assets/models/dojo.glb`),
     loader.loadAsync(`${base}assets/models/fists.glb`),
-  ]).then(([sent, room, fists]) => {
+    loader.loadAsync(`${base}assets/models/office.glb`),
+    loader.loadAsync(`${base}assets/models/nokia.glb`),
+  ]).then(([sent, room, fists, kit, nokia]) => {
     sentinels = new Sentinels(sent, env);
     sentinels.onWindup = () => audio.screech();
     sentinels.onHit = (from) => {
@@ -96,16 +101,20 @@ void Promise.all([
       if (sentinels!.killing && ++killHits >= KILL_HITS && phase === 'void') { phase = 'fall'; phaseT = 0; player.locked = true; }
     };
     dojoParts = [room, fists];
+    officeParts = [kit, nokia];
     if (world) world.scene.add(sentinels.group);
     if (q.get('world') === 'dojo') void enterDojo();
+    if (q.get('world') === 'office') void enterOffice();
   });
 }).catch((e) => { hint.textContent = `błąd ładowania: ${e instanceof Error ? e.message : e}`; throw e; });
 
-const morpheusSealed = fetch(`${base}assets/models/morpheus.enc`).then((r) => r.arrayBuffer());
-/** Morpheus and his clips (Mixamo) ship as ciphertext like the borrowed recordings: opened once the password is in. */
-let openMorpheus!: (pw: string) => void;
-const morpheus: Promise<GLTF> = Promise.all([morpheusSealed, new Promise<string>((r) => { openMorpheus = r; })])
+/** Morpheus, the agents and their clips (Mixamo) ship as ciphertext like the borrowed recordings: opened once the password is in. */
+let openSealed!: (pw: string) => void;
+const password = new Promise<string>((r) => { openSealed = r; });
+const sealed = (name: string): Promise<GLTF> => Promise.all([fetch(`${base}assets/models/${name}.enc`).then((r) => r.arrayBuffer()), password])
   .then(([b, pw]) => decrypt(b, pw)).then((b) => loader.parseAsync(b, base));
+const morpheus = sealed('morpheus');
+const agent = sealed('agent');
 
 function startCrossing(): void {
   phase = 'crossing'; phaseT = 0;
@@ -139,7 +148,7 @@ async function enterDojo(): Promise<void> {
   if (!dojo) {
     dojo = new Dojo(dojoParts[0], m, dojoParts[1], env, audio, camera);
     dojo.onPlayerHit = () => { post.lens.uniforms.uHit.value = 1; player.pitch += 0.06; };
-    dojo.onEnd = () => { phase = 'end'; phaseT = 0; hint.textContent = 'Morfeusz leży. Ciąg dalszy nastąpi.'; };
+    dojo.onEnd = () => { phase = 'end'; phaseT = 0; };
   }
   sentinels?.stop();
   audio.musicTo(0, 1);
@@ -154,6 +163,33 @@ async function enterDojo(): Promise<void> {
   fightHint = 0;
   phase = 'dojo'; phaseT = 0;
   hint.textContent = '';
+  fade.style.transition = 'none'; fade.style.opacity = '1';
+  requestAnimationFrame(() => { fade.style.transition = 'opacity 1.8s ease-out'; fade.style.opacity = '0'; });
+}
+
+const OFFICE_KEYS = 'WASD · C kucnij · E odbierz';
+
+/** The office floor: after Morpheus, and again after every time an agent gets the player. */
+async function enterOffice(): Promise<void> {
+  if (!officeParts) return;
+  const a = await agent;
+  if (dojo) { dojo.dispose(); dojo = null; }
+  if (!office) {
+    office = new Office(officeParts[0], a, officeParts[1], env, audio, camera, player);
+    office.onCaught = () => { phase = 'caught'; phaseT = 0; post.lens.uniforms.uHit.value = 1; audio.hit(); player.locked = true; };
+    office.onEnd = () => { phase = 'out'; phaseT = 0; player.locked = true; hint.textContent = 'Jesteś na zewnątrz. Ciąg dalszy nastąpi.'; };
+  }
+  const u = post.lens.uniforms;
+  u.uTrans.value = 0; u.uAfter.value = 0; u.uCode.value = 0; u.uFlash.value = 0;
+  camera.fov = FOV; camera.updateProjectionMatrix(); camera.rotation.z = 0;
+  post.scene = office.scene; post.camera = camera;
+  player.floorsOnly = false; player.floors = []; player.blockers = office.blockers;
+  player.pos.copy(office.spawn); player.vel.set(0, 0, 0);
+  player.yaw = office.spawnYaw; player.pitch = 0; player.locked = false; player.canJump = false;
+  office.enter();
+  phase = 'office'; phaseT = 0;
+  hint.textContent = OFFICE_KEYS;
+  window.setTimeout(() => { if (hint.textContent === OFFICE_KEYS) hint.textContent = ''; }, 8000);
   fade.style.transition = 'none'; fade.style.opacity = '1';
   requestAnimationFrame(() => { fade.style.transition = 'opacity 1.8s ease-out'; fade.style.opacity = '0'; });
 }
@@ -179,14 +215,14 @@ function gesture(e?: KeyboardEvent): void {
 }
 
 // the sealed recordings open with the password; a browser that was let in once is not asked again
-intro.unlock = async (pw) => { const ok = await audio.unlock(pw); if (ok) { storePassword(pw); openMorpheus(pw); } return ok; };
+intro.unlock = async (pw) => { const ok = await audio.unlock(pw); if (ok) { storePassword(pw); openSealed(pw); } return ok; };
 const known = storedPassword();
-if (known) void audio.unlock(known).then((ok) => { if (ok) { intro.granted(); openMorpheus(known); } else storePassword(null); });
-addEventListener('keydown', (e) => { if (!e.repeat) gesture(e); });
+if (known) void audio.unlock(known).then((ok) => { if (ok) { intro.granted(); openSealed(known); } else storePassword(null); });
+addEventListener('keydown', (e) => { if (!e.repeat) gesture(e); if (e.code === 'KeyE' && phase === 'office') office?.use(); });
 renderer.domElement.addEventListener('click', () => gesture());
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === renderer.domElement;
-  hint.textContent = locked || phase === 'intro' ? '' : phase === 'dojo' ? `kliknij, aby wrócić · WASD · ${FIGHT_KEYS}` : 'kliknij, aby wrócić · WASD · mysz · SHIFT bieg · SPACJA skok';
+  hint.textContent = locked || phase === 'intro' ? '' : phase === 'dojo' ? `kliknij, aby wrócić · WASD · ${FIGHT_KEYS}` : phase === 'office' ? `kliknij, aby wrócić · ${OFFICE_KEYS}` : 'kliknij, aby wrócić · WASD · mysz · SHIFT bieg · SPACJA skok';
 });
 if (q.has('shot')) intro.start();
 
@@ -272,6 +308,24 @@ function frame(): void {
       player.pitch += ((0.62 * k) - player.pitch) * Math.min(1, dt * 2);
     } else camera.rotation.z = 0;
     post.bloom.strength = 0.25; post.bloom.threshold = 0.85;
+    // he is down: a moment, then the next floor
+    if (phase === 'end' && phaseT > 2.5) {
+      fade.style.transition = 'none'; fade.style.opacity = String(Math.min(1, (phaseT - 2.5) / 1.2));
+      if (phaseT > 3.8 && !entering) { entering = true; void enterOffice().finally(() => { entering = false; }); }
+    }
+  } else if (phase === 'office' || phase === 'caught' || phase === 'out') {
+    const o = office!;
+    player.update(dt);
+    o.update(dt);
+    post.bloom.strength = 0.3; post.bloom.threshold = 0.9;
+    if (phase === 'caught') {
+      // taken: the view drops, the floor goes dark, and it starts over
+      player.pitch += (0.5 - player.pitch) * Math.min(1, dt * 3);
+      camera.rotation.z = Math.min(0.4, phaseT * 0.5);
+      fade.style.transition = 'none'; fade.style.opacity = String(Math.min(1, Math.max(0, phaseT - 0.6) / 1.0));
+      if (phaseT > 2 && !entering) { entering = true; void enterOffice().finally(() => { entering = false; }); }
+    }
+    if (phase === 'out') fade.style.opacity = String(Math.min(0.85, phaseT / 3));
   }
   u.uHit.value = Math.max(0, u.uHit.value - dt / 0.6);
   if (phase === 'room' || phase === 'crossing') { const g = THREE.MathUtils.smoothstep(u.uTrans.value, 0.42, 0.75); post.bloom.strength = 1.6 * g; post.bloom.threshold = 0.95 - 0.75 * g; } // the white world must not bloom
@@ -301,7 +355,7 @@ function screenFace(root: THREE.Object3D): { center: THREE.Vector3; width: numbe
 (window as unknown as { __game: unknown }).__game = {
   player, audio, post, intro, get phase() { return phase; },
   get physics() { return intro.ready; },
-  startCrossing, enterVoid, enterDojo,
+  startCrossing, enterVoid, enterDojo, enterOffice, get office() { return office; },
   get sentinels() { return sentinels; }, get dojo() { return dojo; }, get world() { return world; },
   debugSnapshot: () => ({ phase, pos: player.pos.toArray().map((v) => +v.toFixed(2)), sprint: +player.sprintTime.toFixed(2), grounded: player.grounded }),
 };

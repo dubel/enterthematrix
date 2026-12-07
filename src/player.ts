@@ -6,6 +6,7 @@ export interface Blocker { min: THREE.Vector2; max: THREE.Vector2; top: number }
 export interface Floor { min: THREE.Vector2; max: THREE.Vector2; y: number }
 
 const EYE = 1.68, RADIUS = 0.28, WALK = 2.6, RUN = 6.4, GRAVITY = 22, JUMP = 7.8;
+const CROUCH_EYE = 0.98, CROUCH_WALK = 1.15;
 const STEP_WALK = 0.72, STEP_RUN = 1.25; // metres between footfalls
 const RUN_ARC = 0.42; // radians a sprint may drift and still count as "one direction"
 
@@ -23,6 +24,10 @@ export class Player {
   locked = false; // input frozen (during the transition)
   /** Space jumps (in the dojo it holds the guard instead). */
   canJump = true;
+  /** C or Ctrl held crouches (in the office: below the cubicle walls). */
+  canCrouch = false;
+  /** Eye height above the feet right now (it eases between standing and crouching). */
+  eye = EYE;
   onStep: (running: boolean) => void = () => {};
   onLand: (speed: number) => void = () => {};
 
@@ -46,7 +51,8 @@ export class Player {
     });
   }
 
-  get running(): boolean { return (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && this.moving; }
+  get running(): boolean { return (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && this.moving && !this.crouching; }
+  get crouching(): boolean { return this.canCrouch && !this.locked && ['KeyC', 'ControlLeft', 'ControlRight'].some((c) => this.keys.has(c)); }
   private get moving(): boolean { return ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => this.keys.has(k)); }
 
   /** Hold a key from outside (headless test hooks). */
@@ -60,7 +66,7 @@ export class Player {
     if (!this.locked && (f || s)) {
       const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
-      wish.addScaledVector(fwd, f).addScaledVector(right, s).normalize().multiplyScalar(this.running ? RUN : WALK);
+      wish.addScaledVector(fwd, f).addScaledVector(right, s).normalize().multiplyScalar(this.crouching ? CROUCH_WALK : this.running ? RUN : WALK);
     }
     // ground: snappy; air: keep momentum, a little steering
     const accel = this.grounded ? 14 : 2.5;
@@ -95,8 +101,9 @@ export class Player {
       this.bob += hs * dt * (Math.PI / len);
     } else this.stride = Math.min(this.stride, 0.5);
 
+    this.eye += ((this.crouching ? CROUCH_EYE : EYE) - this.eye) * Math.min(1, dt * 10);
     const bobAmp = this.grounded ? Math.min(hs / RUN, 1) * (this.running ? 0.05 : 0.03) : 0;
-    this.camera.position.set(this.pos.x, this.pos.y + EYE + Math.abs(Math.sin(this.bob)) * bobAmp - bobAmp * 0.5, this.pos.z);
+    this.camera.position.set(this.pos.x, this.pos.y + this.eye + Math.abs(Math.sin(this.bob)) * bobAmp - bobAmp * 0.5, this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, Math.sin(this.bob) * bobAmp * 0.06, 'YXZ');
   }
 

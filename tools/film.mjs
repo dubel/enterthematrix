@@ -3,6 +3,7 @@
 // take the player down, then the bow, the line and the fight (guard while his strike is coming, punches between).
 //
 //   node tools/film.mjs                 headless dry run (prints the phases)
+//   WORLD=office ...                    the office floor alone: the phone, then a crouch along the walls to the window
 //   RECORD=out.mp4 node tools/film.mjs  a Chrome window in kiosk mode on the desktop, recorded with sound
 //                                       (gpu-screen-recorder: monitor MONITOR, default eDP-1; desktop audio)
 // The password comes from .secrets/HASLO.txt.
@@ -12,6 +13,7 @@ import fs from 'node:fs';
 
 const base = process.env.BASE ?? 'http://localhost:5173/';
 const rec = process.env.RECORD;
+const only = process.env.WORLD === 'office' ? 'office' : 'room';
 const pw = fs.readFileSync('.secrets/HASLO.txt', 'utf8').trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // a fresh profile with Chrome's translate offer off (the page is Polish; the bubble would sit in the shot)
@@ -30,8 +32,8 @@ const browser = await puppeteer.launch({
 const page = (await browser.pages())[0] ?? await browser.newPage();
 page.on('pageerror', (e) => console.log(`[pageerror] ${e.message}`));
 await page.evaluateOnNewDocument((p) => localStorage.setItem('enterthematrix.haslo', p), pw);
-await page.goto(`${base}?world=room`, { waitUntil: 'load' });
-await page.waitForFunction(() => window.__game?.phase === 'room' && window.__game.sentinels, { timeout: 120000 });
+await page.goto(`${base}?world=${only}`, { waitUntil: 'load' });
+await page.waitForFunction((w) => window.__game?.phase === w && window.__game.sentinels, { timeout: 120000 }, only);
 await page.addStyleTag({ content: '#hint{display:none!important} *{cursor:none!important}' });
 
 let recorder;
@@ -86,6 +88,22 @@ await page.evaluate(() => {
           P.grounded = false;
         }
       } else { P.press('KeyW', false); P.press('ShiftLeft', false); }
+    } else if (g.office && g.phase === 'office') {
+      // the phone, then crouched along the west wall and the north windows to the open one; at two corners it
+      // waits behind a cubicle until the agent of that aisle has his back to it
+      const A = g.office.agentList, away = (a, zMax) => a.state === 'walk' && a.forward.x > 0.5 && (zMax === undefined || a.root.position.z < zMax);
+      const W = [[-9.6, 14.3], [-10.6, 8], [-8.3, 2.6, () => away(A[1]) && A[1].root.position.x > 3], [-10.6, -3], [-10.6, -11.6],
+        [-7, -11.6, () => away(A[0]) && A[0].root.position.x > 0], [-0.3, -11.4, () => away(A[2], -12)], [9.8, -13.4], [9.8, -15.8]];
+      if (step.oi === undefined) step.oi = 0;
+      const [wx, wz, gate] = W[step.oi], dx = wx - P.pos.x, dz = wz - P.pos.z;
+      const close = Math.hypot(dx, dz) < (step.oi === 0 ? 0.45 : 0.35);
+      if (!close) lerpYaw(Math.atan2(-dx, -dz), 0.07);
+      P.pitch += ((step.oi === 0 ? -0.4 : -0.03) - P.pitch) * 0.05;
+      P.press('KeyC', step.oi > 0);
+      if (step.oi === 0 && close) { P.press('KeyW', false); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); step.oi = 1; step.wait = now; }
+      else P.press('KeyW', !close && (step.oi === 0 || now - (step.wait ?? 0) > 2500));
+      if (close && step.oi > 0 && step.oi < W.length - 1 && (!gate || gate())) step.oi++;
+    } else if (g.phase === 'caught') { P.press('KeyW', false); step.oi = 0;
     } else if (g.dojo && (g.phase === 'dojo' || g.phase === 'end')) {
       P.press('KeyW', false); P.press('ShiftLeft', false);
       const d = g.dojo, m = d.morpheus.position;
@@ -107,10 +125,11 @@ await page.evaluate(() => {
 const t0 = Date.now();
 let last = '';
 for (;;) {
-  const s = await page.evaluate(() => { const g = window.__game; return { phase: g.phase, landed: g.world?.landed, hits: g.sentinels?.hits, st: g.dojo?.state, you: g.dojo?.playerHp, mor: g.dojo?.morpheusHp }; });
+  const s = await page.evaluate(() => { const g = window.__game; return { phase: g.phase, alert: g.office ? +g.office.alert.toFixed(1) : undefined, dbg: g.office ? [g.player.pos.x.toFixed(1), g.player.pos.z.toFixed(1), ...g.office.agentList.map((a) => a.state[0] + a.root.position.x.toFixed(0) + ',' + a.root.position.z.toFixed(0))].join(' ') : undefined, landed: g.world?.landed, hits: g.sentinels?.hits, st: g.dojo?.state, you: g.dojo?.playerHp, mor: g.dojo?.morpheusHp }; });
   const line = JSON.stringify(s);
   if (line !== last) { console.log(((Date.now() - t0) / 1000).toFixed(1), line); last = line; }
-  if (s.st === 'won' || s.st === 'lost') { await sleep(4500); break; }
+  if (only === 'room' && (s.st === 'won' || s.st === 'lost')) { await sleep(4500); break; }
+  if (s.phase === 'out') { await sleep(4000); break; }
   if (Date.now() - t0 > 240000) { console.log('timeout'); break; }
   await sleep(250);
 }

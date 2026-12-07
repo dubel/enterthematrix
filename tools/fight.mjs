@@ -1,6 +1,7 @@
 // Headless check of the void's sentinels and the dojo fight.
 // usage: [BASE=url] [SMART=1 | LOSE=1] node tools/fight.mjs [dojo|void]
-//   dojo: ?world=dojo; shots of the bow, the line, the guard, a punch exchange; then the player is let to lose.
+//   dojo: ?world=dojo; shots of the bow, the line, the guard, a punch exchange; then the player is let to lose
+//         (LOSE=1), or wins (SMART=1) and is taken on to the office floor.
 //   void: ?world=void; the player is put on slab 2, the sentinels come; shots of a wind-up and a hit; then on the last
 //         slab, by the door of light: shots of the joint strike, then the fall into the dojo.
 // The password comes from .secrets/HASLO.txt (stored as a returning browser would have it).
@@ -46,6 +47,12 @@ if (mode === 'dojo') {
   await sleep(2200); await shot('dojo-hand');
   await sleep(2600); await shot('dojo-up');
   console.log('after', JSON.stringify(await G(() => ({ phase: window.__game.phase, st: window.__game.dojo.state, you: window.__game.dojo.playerHp, mor: window.__game.dojo.morpheusHp }))));
+  // a win leads on to the office floor
+  if (await G(() => window.__game.dojo?.state === 'won')) {
+    await page.waitForFunction(() => window.__game.phase === 'office', { timeout: 20000 });
+    await sleep(2000); await shot('dojo-office');
+    console.log('on to', await G(() => window.__game.phase));
+  }
 } else {
   await page.goto(`${base}?world=void`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__game?.phase === 'void' && window.__game.sentinels, { timeout: 90000 });

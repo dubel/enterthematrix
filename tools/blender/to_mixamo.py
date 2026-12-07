@@ -13,6 +13,11 @@ max_verts = int(max_verts)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src)
 meshes = [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.startswith("Icosphere")]
+# DROP=regex: leave out small pieces by material name (eyelashes, teeth, eyeballs) that trip the auto-rigger
+drop = os.environ.get("DROP")
+if drop:
+    import re
+    meshes = [o for o in meshes if not any(m and re.search(drop, m.name) for m in o.data.materials)]
 for o in meshes:
     o.data.transform(o.matrix_world)
     o.parent = None

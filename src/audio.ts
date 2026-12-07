@@ -198,6 +198,47 @@ export class Audio {
     this.whoosh(0.18, dur + 0.2);
   }
 
+  /** A plain electronic ring (two alternating tones in bursts) until the returned stop() is called. */
+  ring(): () => void {
+    const g = this.ctx.createGain(); g.gain.value = 0; g.connect(this.sfx);
+    const o = this.ctx.createOscillator(); o.type = 'square'; o.connect(g); o.start();
+    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+    o.disconnect(); o.connect(lp).connect(g);
+    let t = this.ctx.currentTime + 0.05, alive = true;
+    const plan = () => { // schedule a burst ahead every 2 s
+      if (!alive) return;
+      for (let i = 0; i < 8; i++) {
+        const at = t + i * 0.11;
+        o.frequency.setValueAtTime(i % 2 ? 1320 : 1760, at);
+        g.gain.setValueAtTime(0.06, at); g.gain.setValueAtTime(0, at + 0.09);
+      }
+      t += 2.0;
+      window.setTimeout(plan, 1500);
+    };
+    plan();
+    return () => { alive = false; g.gain.cancelScheduledValues(this.ctx.currentTime); g.gain.setValueAtTime(0, this.ctx.currentTime); o.stop(this.ctx.currentTime + 0.05); };
+  }
+
+  /** The phone's screen printing a character. */
+  chirp(): void {
+    const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'square'; o.frequency.value = 2400 + Math.random() * 300;
+    g.gain.setValueAtTime(0.012, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.03);
+    o.connect(g).connect(this.sfx); o.start(t); o.stop(t + 0.04);
+  }
+
+  /** Seen: a low swell with a bright edge. */
+  alarm(): void {
+    const t = this.ctx.currentTime;
+    for (const [f, k] of [[110, 0.16], [221, 0.06], [1760, 0.012]] as const) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = f > 1000 ? 'sine' : 'sawtooth'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(k, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0005, t + 1.4);
+      o.connect(g).connect(this.sfx); o.start(t); o.stop(t + 1.5);
+    }
+    this.whoosh(0.2, 0.5);
+  }
+
   private thump(freq: number, gain: number, dur: number): void {
     const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.frequency.setValueAtTime(freq * 2, t); o.frequency.exponentialRampToValueAtTime(freq, t + dur * 0.5);
